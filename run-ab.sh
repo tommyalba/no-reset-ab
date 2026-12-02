@@ -46,6 +46,10 @@ run_cell() {
 
     rm -rf "$work"; mkdir -p "$work"
     cp "$tdir/input/$target_file" "$work/"
+    # Isolate the workspace as its own git repo: aider resolves file args
+    # against the repo root, so without this it edits fixture input/ files.
+    git -C "$work" init -q
+    git -C "$work" config user.email ab@local && git -C "$work" config user.name ab
 
     local prompt; prompt=$(cat "$prompt_file")
     local start end rc pass

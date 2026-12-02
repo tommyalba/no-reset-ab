@@ -1,3 +1,4 @@
 fixtures/tasks/*/work/
 results/
 __pycache__/
+.aider*

@@ -32,12 +32,12 @@ accuracy holds (the paper's "60% fewer tokens" behavior change).
 
 ## Phases
 
-**Status:** in_progress
+**Status:** phase 4 running
 
-1. Build fixture suite + graders — pending
-2. Build runner script (`run-ab.sh`) with per-run logging — pending
-3. Smoke test: 1 task × all 4 cells — pending
-4. Full run (48 cells), checkpointed — pending
+1. Build fixture suite + graders — **complete**
+2. Build runner script (`run-ab.sh`) with per-run logging — **complete**
+3. Smoke test: 1 task × all 4 cells — **complete** (groq 17s, local 433s, both pass)
+4. Full run (48 cells), checkpointed — **in_progress** (launched 18:16, groq first)
 5. Analysis: per-tier condition deltas, write findings + verdict — pending
 
 ## Decisions
@@ -49,4 +49,9 @@ accuracy holds (the paper's "60% fewer tokens" behavior change).
 
 ## Errors
 
-(none yet)
+- 18:05 — aider resolved file args against the *experiment repo* root, not
+  the per-task work dir: smoke/full-run cells edited fixture `input/` files
+  and committed fixes into them (8 pollution commits). Fixed by `git init`
+  inside each `work/` (aider repo-root = work dir) + restoring inputs via
+  `git show cfbe517:<path>`; polluted result cells discarded. Lesson:
+  per-cell isolation needs its own VCS root, not just a subdirectory.
