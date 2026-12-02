@@ -64,6 +64,9 @@ run_cell() {
       if [[ "$CONDITION" == "minimal" ]]; then
           AGENT_NO_CONTEXT=1 $WRAP --message "$prompt" --yes "$target_file" \
               >"$tdir/agent-${AGENT}-${CONDITION}.log" 2>&1
+      elif [[ "$CONDITION" == "wake" ]]; then
+          AGENT_WAKE_ONLY=1 $WRAP --message "$prompt" --yes "$target_file" \
+              >"$tdir/agent-${AGENT}-${CONDITION}.log" 2>&1
       else
           $WRAP --message "$prompt" --yes "$target_file" \
               >"$tdir/agent-${AGENT}-${CONDITION}.log" 2>&1

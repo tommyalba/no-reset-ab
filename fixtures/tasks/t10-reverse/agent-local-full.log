@@ -1,0 +1,27 @@
+local-aider: injecting 8 context files
+Warning: Input is not a terminal (fd=0).
+────────────────────────────────────────────────────────────────────────────────
+You can skip this check with --no-gitignore
+Added .aider* to .gitignore
+Warning for openai/Qwen3.5-4B-Q3_K_M: Unknown context window size and costs, 
+using sane defaults.
+You can skip this check with --no-show-model-warnings
+
+https://aider.chat/docs/llms/warnings.html
+
+Aider v0.86.2
+Model: openai/Qwen3.5-4B-Q3_K_M with whole edit format
+Git repo: .git with 0 files
+Repo-map: using 1024 tokens, auto refresh
+Added rev.py to the chat.
+Added ../../../../../../.config/devin/AGENTS.md to the chat (read-only).
+Added ../../../../../../.config/local-agent/program.md to the chat (read-only).
+Added ../../../../../../.config/local-agent/.memo-wake-cache.md to the chat 
+(read-only).
+Added ../../../../../../.config/local-agent/SESSION-BOOTSTRAP.md to the chat 
+(read-only).
+
+litellm.BadRequestError: OpenAIException - request (12683 tokens) exceeds the 
+available context size (8192 tokens), try increasing it
+
+local-aider: tag the outcome -> trajectory-outcome last <success|partial|failed|user-corrected>
