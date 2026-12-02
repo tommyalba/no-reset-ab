@@ -1,0 +1,1 @@
+Implement fizzbuzz(n) in fizz.py: return "FizzBuzz" when n is divisible by 15, "Fizz" when divisible by 3, "Buzz" when divisible by 5, otherwise str(n). Only edit fizz.py.

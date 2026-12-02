@@ -1,0 +1,1 @@
+Implement binary_search(arr, target) in search.py: return the index of target in sorted list arr, or -1 if not present. Must be O(log n). Only edit search.py.

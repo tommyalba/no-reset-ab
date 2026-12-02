@@ -1,0 +1,1 @@
+Implement most_frequent(xs) in freq.py: return the most frequent element; break ties by choosing the smallest. Only edit freq.py.

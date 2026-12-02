@@ -1,0 +1,1 @@
+calc.py has a bug: add(a, b) subtracts instead of adding. Fix add so it returns a + b. Do not change multiply. Only edit calc.py.

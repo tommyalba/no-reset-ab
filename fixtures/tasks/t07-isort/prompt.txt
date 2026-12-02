@@ -1,0 +1,1 @@
+is_sorted(xs) in sortcheck.py wrongly accepts both ascending AND descending lists. It should return True only for non-decreasing order. Fix it. Only edit sortcheck.py.

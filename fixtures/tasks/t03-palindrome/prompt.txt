@@ -1,0 +1,1 @@
+Implement is_palindrome(s) in text.py: True if s is a palindrome ignoring case and non-alphanumeric characters (e.g. "A man, a plan, a canal: Panama" -> True). Only edit text.py.

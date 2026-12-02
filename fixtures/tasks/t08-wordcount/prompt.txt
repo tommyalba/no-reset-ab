@@ -1,0 +1,1 @@
+Implement word_count(text) in words.py: return dict of lowercase word -> count. Words are letter/apostrophe sequences; ignore punctuation and digits. Only edit words.py.
