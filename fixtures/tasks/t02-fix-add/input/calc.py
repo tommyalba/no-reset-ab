@@ -1,5 +1,5 @@
 def add(a, b):
-    return a + b  # Fixed: correctly adds the two numbers
+    return a - b  # BUG: should add
 
 def multiply(a, b):
     return a * b
