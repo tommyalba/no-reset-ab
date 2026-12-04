@@ -262,3 +262,22 @@ with 2 residual bugs — unconditional OUT-dir mkdir (fixed) and relative
 --history-dir resolving inside ephemeral work/ (fixed via realpath -m).
 Both verified by dry-run tests. Runner review loop closed at 3 rounds;
 residual risk: only happy-path mock testing, no live-cell regression run.
+
+## Phase 7 progress (2026-12-04)
+
+- Suite expanded 12 -> 19 tasks: t13 LRU cache, t14 rate limiter
+  (multi-file, injected clock), t15 quoted-CSV parser, t16 token-bucket
+  bugfix, t17 interval merge, t18 cart pricing (multi-file), t19 word
+  wrap. All graders verified: PASS on reference impl, FAIL on stub.
+  Positions 1-12 unchanged (sorted order) -> comparable to v1 data.
+- run-seq.sh arms added: --hist-cap N (aider --max-chat-history-tokens),
+  --order-seed N (deterministic shuf for counterbalancing), --no-context
+  (AGENT_NO_CONTEXT persistent arm), per-position chat-history snapshots
+  in <hist-dir>/snapshots/, JSONL fields task_index/hist_cap/order_seed/
+  history. position = execution slot; task_index = sorted identity.
+- LAUNCHED 19:02: seq-groq-sum4096-s1.jsonl + seq-local-sum4096-s1.jsonl
+  (all 19 tasks, cap 4096, seed-1/default order).
+- QUEUED: hard-task ab-wake baselines (t13-t19 x local/groq), seeds 2-3,
+  no-context persistent arm — sequenced to avoid groq TPM / llama-server
+  contention.
+- Smoke: groq t01+t13 with cap passed both (26s/61s); t13 not impossible.

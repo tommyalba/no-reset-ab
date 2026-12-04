@@ -46,7 +46,9 @@ accuracy holds (the paper's "60% fewer tokens" behavior change).
    12/12 pass w/ latency asymptote 125s→2947s; groq died pos ~6 on
    8000 TPM ceiling (1/9 tail). t12 resumed via --restore-chat-history.
 7. Paper decision + extensions — **in_progress**: summarization arm
-   (--max-chat-history-tokens) is next; then harder fixtures; then
+   RUNNING (groq+local, --hist-cap 4096, 19 tasks, seed-1 order);
+   harder fixtures t13-t19 added; seeds 2-3 + no-context arm +
+   hard-task ab-wake baseline queued behind current runs;
    deep-research positioning; then academic-pipeline if delta holds.
 8. agent-audit calibration (side quest, done 2026-12-04): 29/30 groq;
    auditor catches stealth bugs graders miss. Verdicts advisory-only.
@@ -86,11 +88,12 @@ where sessions hit a hard context/TPM ceiling + latency asymptote,
 not gradual drift (No Reset regime is frontier models w/ big ctx).
 
 Required before writing:
-1. Summarization arm: run-seq.sh + --max-chat-history-tokens cap —
-   the actual intervention question (does bounded history prevent the
-   ceiling AND the drift?). ~2h local compute.
-2. Harder tasks: add 5-10 non-trivial fixtures (current 12 are
-   single-file easy stratum).
+1. Summarization arm: DONE infra (--hist-cap N -> aider
+   --max-chat-history-tokens), RUNNING at cap=4096 both tiers.
+2. Harder tasks: DONE — t13-t19 added (LRU cache, rate limiter
+   multi-file, quoted CSV parser, token-bucket bugfix, interval merge,
+   cart pricing multi-file, word wrap); graders verified vs reference
+   impls. Suite now 19 tasks; positions 1-12 comparable to v1 runs.
 3. deep-research positioning pass: delta vs No Reset (2611.41417),
    HandsOffBench (2612.01122), DC-Bench (2612.01503).
 4. Then academic-pipeline if delta holds.
