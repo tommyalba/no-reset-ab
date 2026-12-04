@@ -301,3 +301,15 @@ agy's "not run-ID scoped" prediction materialized:
 
 phase7-queue.sh launched per tier: waits for tier idle, then runs
 ab-wake hard baseline -> no-context persistent -> seed-2 counterbalanced.
+
+## Phase 7 queue trim (2026-12-04, user decision)
+
+Local queue trimmed: seed-2 counterbalanced arm DROPPED for local
+(~14h saved); groq keeps seed-2 (remote, cheap) so order-bias check
+survives on one tier. Local queue now: sum4096 (running) -> ab-wake
+hard baseline -> no-context persistent. Rationale: single reversed/
+controlled sequence suffices for initial order-bias reduction; local
+CPU is the contended resource. phase7-queue-local.sh replaces
+phase7-queue.sh local instance (old pid killed; run-seq unaffected).
+Pause protocol if user needs CPU: SIGSTOP the run-seq pid; --resume
+continues per-cell.
