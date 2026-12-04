@@ -49,7 +49,7 @@ if [[ -z "$OUT" ]]; then
         OUT="$ROOT/results/seq-${AGENT}-persistent-$(date +%Y%m%d-%H%M%S).jsonl"
     fi
 fi
-mkdir -p "$(dirname "$OUT")"
+[[ $DRY -eq 0 ]] && mkdir -p "$(dirname "$OUT")"
 
 # Provenance: harness + wake-cache + repo state at run start.
 CTX_DIR="$HOME/.config/local-agent"
@@ -77,6 +77,9 @@ if [[ -z "$HIST_DIR" ]]; then
         HIST_DIR="$SEQ_ROOT/$AGENT-$(date +%Y%m%d-%H%M%S)"
     fi
 fi
+# Canonicalize: aider runs inside work/ subshells, so a relative
+# --history-dir would resolve inside the ephemeral workspace and be wiped.
+HIST_DIR="$(realpath -m -- "$HIST_DIR")"
 HIST_FILE="$HIST_DIR/chat-history.md"
 echo "history: $HIST_FILE"
 [[ $DRY -eq 0 ]] && mkdir -p "$HIST_DIR"

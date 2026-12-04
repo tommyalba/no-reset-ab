@@ -249,3 +249,16 @@ issues, all addressed in working tree (uncommitted at time of writing):
 Still open (phase-7, unchanged): harder task suite, counterbalanced
 order x>=3 seeds, AGENT_NO_CONTEXT persistent arm, summarization arm,
 per-position history snapshots, n=1 seeds.
+
+## Runner hardening round 3 (2026-12-04, agy re-review rounds 2-3)
+
+agy round-2 verdict: partial — all r2 fixes verified on happy path; new
+findings fixed in 99a8dd5 + follow-up: dry-run no longer mutates (OUT-dir
+mkdir gated, HIST_DIR mkdir gated, workspace setup after dry check),
+resume matching is chained grep -F fixed-strings, POS via grep -nxF,
+nested input files passed repo-relative, --history-dir flag + "history"
+field in seq JSONL, missing input/ guard added. Round-3 verdict: partial
+with 2 residual bugs — unconditional OUT-dir mkdir (fixed) and relative
+--history-dir resolving inside ephemeral work/ (fixed via realpath -m).
+Both verified by dry-run tests. Runner review loop closed at 3 rounds;
+residual risk: only happy-path mock testing, no live-cell regression run.

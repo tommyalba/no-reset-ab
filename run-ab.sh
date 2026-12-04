@@ -44,7 +44,7 @@ if [[ -z "$OUT" ]]; then
         OUT="$ROOT/results/ab-${AGENT}-${CONDITION}-$(date +%Y%m%d-%H%M%S).jsonl"
     fi
 fi
-mkdir -p "$(dirname "$OUT")"
+[[ $DRY -eq 0 ]] && mkdir -p "$(dirname "$OUT")"
 
 # Provenance: harness + wake-cache + repo state at run start.
 CTX_DIR="$HOME/.config/local-agent"
