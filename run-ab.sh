@@ -45,6 +45,9 @@ if [[ -z "$OUT" ]]; then
     fi
 fi
 [[ $DRY -eq 0 ]] && mkdir -p "$(dirname "$OUT")"
+# Run-scoped workspace/log names: concurrent runs share fixtures/tasks/*/
+# and must not rm -rf each other's work dirs or logs.
+RUN_ID=$(basename "$OUT" .jsonl)
 
 # Provenance: harness + wake-cache + repo state at run start.
 CTX_DIR="$HOME/.config/local-agent"
@@ -69,7 +72,7 @@ already_done() { # $1=task
 run_cell() {
     local task="$1"
     local tdir="$TASKS_DIR/$task"
-    local work="$tdir/work"
+    local work="$tdir/work-$RUN_ID"
     local prompt_file="$tdir/prompt.txt"
     local check="$tdir/check.py"
     [[ -d "$tdir/input" ]] || { echo "skip $task: no input/" >&2; return 0; }
@@ -103,17 +106,17 @@ run_cell() {
     local start end rc pass log tok apierr check_tail crc check_out
     start=$(date +%s)
 
-    log="$tdir/agent-${AGENT}-${CONDITION}.log"
+    log="$tdir/agent-${AGENT}-${CONDITION}-$RUN_ID.log"
     ( cd "$work" && \
       if [[ "$CONDITION" == "minimal" ]]; then
           AGENT_NO_CONTEXT=1 $WRAP --message "$prompt" --yes "${files[@]}" \
-              >"$log" 2>&1
+              </dev/null >"$log" 2>&1
       elif [[ "$CONDITION" == "wake" ]]; then
           AGENT_WAKE_ONLY=1 $WRAP --message "$prompt" --yes "${files[@]}" \
-              >"$log" 2>&1
+              </dev/null >"$log" 2>&1
       else
           AGENT_FULL_CONTEXT=1 $WRAP --message "$prompt" --yes "${files[@]}" \
-              >"$log" 2>&1
+              </dev/null >"$log" 2>&1
       fi )
     rc=$?
     end=$(date +%s)

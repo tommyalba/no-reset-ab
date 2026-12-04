@@ -94,6 +94,9 @@ fi
 # --history-dir would resolve inside the ephemeral workspace and be wiped.
 HIST_DIR="$(realpath -m -- "$HIST_DIR")"
 HIST_FILE="$HIST_DIR/chat-history.md"
+# Run-scoped workspace/log names: concurrent runs (agents, seeds) share
+# fixtures/tasks/*/ and must not rm -rf each other's work dirs or logs.
+RUN_ID=$(basename "$HIST_DIR")
 echo "history: $HIST_FILE"
 [[ $DRY -eq 0 ]] && mkdir -p "$HIST_DIR"
 
@@ -105,7 +108,7 @@ while IFS= read -r t; do
     TASK_INDEX=$(printf '%s\n' "$ALL_TASKS" | grep -nxF "$t" | cut -d: -f1 | head -1)
     [[ -n "$POS" && -n "$TASK_INDEX" ]] || { echo "skip unknown task $t" >&2; continue; }
     tdir="$TASKS_DIR/$t"
-    work="$tdir/work-seq"
+    work="$tdir/work-seq-$RUN_ID"
     prompt_file="$tdir/prompt.txt"
     check="$tdir/check.py"
     [[ -f "$prompt_file" && -f "$check" && -d "$tdir/input" ]] \
@@ -141,7 +144,7 @@ while IFS= read -r t; do
     # Wake-only injection pinned explicitly (was the agent-context.sh default;
     # pinning keeps the arm stable if the default ever flips again).
     # --hist-cap N bounds history -> aider summarizes past the soft limit.
-    log="$tdir/agent-${AGENT}-seq.log"
+    log="$tdir/agent-${AGENT}-seq-$RUN_ID.log"
     CAP_ARGS=()
     [[ -n "$HIST_CAP" ]] && CAP_ARGS=(--max-chat-history-tokens "$HIST_CAP")
     CTX_ENV=()
@@ -150,7 +153,7 @@ while IFS= read -r t; do
       env "${CTX_ENV[@]}" AGENT_WAKE_ONLY=1 $WRAP --message "$prompt" --yes "${local_files[@]}" \
           "${CAP_ARGS[@]}" \
           --chat-history-file "$HIST_FILE" --restore-chat-history \
-          >"$log" 2>&1 )
+          </dev/null >"$log" 2>&1 )
     rc=$?
     end=$(date +%s)
 
