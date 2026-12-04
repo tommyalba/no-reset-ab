@@ -117,7 +117,7 @@ while IFS= read -r t; do
     # Files to hand aider: every regular file under input/, repo-relative.
     local_files=()
     while IFS= read -r f; do local_files+=("${f#./}"); done \
-        < <(cd "$tdir/input" && find . -type f | sort)
+        < <(cd "$tdir/input" && find . -type f ! -path './__pycache__/*' ! -name '*.pyc' | sort)
     ((${#local_files[@]})) || { echo "skip $t: empty input/" >&2; continue; }
 
     # --resume: skip cells already recorded in OUT (fixed-string, same line).
