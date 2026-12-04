@@ -7,20 +7,23 @@
 #
 # Usage:
 #   ./run-seq.sh --agent local|groq [--tasks t01-fizzbuzz,...|all]
-#                [--out results/seq-*.jsonl] [--resume] [--dry-run]
+#                [--out results/seq-*.jsonl] [--history-dir DIR]
+#                [--resume] [--dry-run]
 #
-# --resume: reuse the newest seq-work/<agent>-* dir that actually contains a
-# chat-history.md, and skip tasks already recorded in --out (with no --out,
-# the newest results/seq-<agent>-*.jsonl is used). The in-flight task that
-# crashed is rerun; its partial turn stays in the shared history.
+# --resume: reuse a chat history and skip tasks already recorded in --out.
+# History dir resolution order: --history-dir > newest seq-work/<agent>-*
+# dir containing chat-history.md (empty dirs skipped). With --resume and no
+# --out, the newest results/seq-<agent>-*.jsonl is used. The in-flight task
+# that crashed is rerun; its partial turn stays in the shared history.
 # position = index in the full sorted task list, stable across resumes and
 # subsets. Resume continues a run; it does not retry failures — delete a
-# record to rerun that cell.
+# record to rerun that cell. --dry-run prints the plan without touching
+# workspaces or creating history dirs.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 TASKS_DIR="$ROOT/fixtures/tasks"
-AGENT="" TASKS="all" OUT="" DRY=0 RESUME=0
+AGENT="" TASKS="all" OUT="" DRY=0 RESUME=0 HIST_DIR=""
 SEQ_ROOT="$ROOT/results/seq-work"
 
 while [[ $# -gt 0 ]]; do
@@ -28,6 +31,7 @@ while [[ $# -gt 0 ]]; do
         --agent) AGENT="${2:?--agent needs a value}"; shift 2 ;;
         --tasks) TASKS="${2:?--tasks needs a value}"; shift 2 ;;
         --out) OUT="${2:?--out needs a value}"; shift 2 ;;
+        --history-dir) HIST_DIR="${2:?--history-dir needs a value}"; shift 2 ;;
         --resume) RESUME=1; shift ;;
         --dry-run) DRY=1; shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -58,41 +62,54 @@ ALL_TASKS=$(ls "$TASKS_DIR" | grep '^t[0-9]' | sort)
 if [[ "$TASKS" == "all" ]]; then
     TASK_LIST="$ALL_TASKS"
 else
-    TASK_LIST=$(echo "$TASKS" | tr ',' ' ')
+    TASK_LIST=$(echo "$TASKS" | tr ',' '\n')
 fi
 
-# History dir: --resume scans newest->oldest for a dir that actually has a
-# chat-history.md (empty dirs from dry-runs/aborts are skipped); otherwise a
-# fresh timestamped dir.
-if [[ $RESUME -eq 1 ]]; then
-    HIST_DIR=""
-    while IFS= read -r d; do
-        [[ -f "$d/chat-history.md" ]] && { HIST_DIR="$d"; break; }
-    done < <(ls -dt "$SEQ_ROOT/$AGENT"-* 2>/dev/null)
-    [[ -n "$HIST_DIR" ]] || { echo "--resume: no chat-history.md under $SEQ_ROOT/$AGENT-*" >&2; exit 2; }
-else
-    HIST_DIR="$SEQ_ROOT/$AGENT-$(date +%Y%m%d-%H%M%S)"
+# History dir: explicit --history-dir wins; --resume scans newest->oldest for
+# a dir that actually has chat-history.md; otherwise a fresh timestamped dir.
+if [[ -z "$HIST_DIR" ]]; then
+    if [[ $RESUME -eq 1 ]]; then
+        while IFS= read -r d; do
+            [[ -f "$d/chat-history.md" ]] && { HIST_DIR="$d"; break; }
+        done < <(ls -dt "$SEQ_ROOT/$AGENT"-* 2>/dev/null)
+        [[ -n "$HIST_DIR" ]] || { echo "--resume: no chat-history.md under $SEQ_ROOT/$AGENT-*" >&2; exit 2; }
+    else
+        HIST_DIR="$SEQ_ROOT/$AGENT-$(date +%Y%m%d-%H%M%S)"
+    fi
 fi
-mkdir -p "$HIST_DIR"
 HIST_FILE="$HIST_DIR/chat-history.md"
 echo "history: $HIST_FILE"
+[[ $DRY -eq 0 ]] && mkdir -p "$HIST_DIR"
 
-for t in $TASK_LIST; do
+while IFS= read -r t; do
+    [[ -n "$t" ]] || continue
     # position = index in the full sorted task list (stable across subsets/resume)
-    POS=$(printf '%s\n' "$ALL_TASKS" | grep -nx "$t" | cut -d: -f1)
+    POS=$(printf '%s\n' "$ALL_TASKS" | grep -nxF "$t" | cut -d: -f1 | head -1)
     [[ -n "$POS" ]] || { echo "skip unknown task $t" >&2; continue; }
     tdir="$TASKS_DIR/$t"
     work="$tdir/work-seq"
     prompt_file="$tdir/prompt.txt"
     check="$tdir/check.py"
-    [[ -f "$prompt_file" && -f "$check" ]] || { echo "skip $t: missing prompt.txt/check.py" >&2; continue; }
-    mapfile -t inputs < <(find "$tdir/input" -maxdepth 1 -type f | sort)
-    ((${#inputs[@]})) || { echo "skip $t: empty input/" >&2; continue; }
+    [[ -f "$prompt_file" && -f "$check" && -d "$tdir/input" ]] \
+        || { echo "skip $t: missing prompt.txt/check.py/input" >&2; continue; }
 
-    # --resume: skip cells already recorded in OUT.
+    # Files to hand aider: every regular file under input/, repo-relative.
+    local_files=()
+    while IFS= read -r f; do local_files+=("${f#./}"); done \
+        < <(cd "$tdir/input" && find . -type f | sort)
+    ((${#local_files[@]})) || { echo "skip $t: empty input/" >&2; continue; }
+
+    # --resume: skip cells already recorded in OUT (fixed-string, same line).
     if [[ $RESUME -eq 1 && -f "$OUT" ]] && \
-       grep -q "\"agent\": \"$AGENT\".*\"condition\": \"persistent\".*\"task\": \"$t\"" "$OUT"; then
+       grep -F "\"task\": \"$t\"" "$OUT" | grep -F "\"agent\": \"$AGENT\"" \
+           | grep -qF "\"condition\": \"persistent\""; then
         echo "[resume] skip $AGENT/persistent/$t pos=$POS (already in $OUT)"
+        continue
+    fi
+
+    prompt=$(cat "$prompt_file")
+    if [[ $DRY -eq 1 ]]; then
+        echo "[dry] $AGENT/persistent/$t pos=$POS hist=$HIST_FILE files=${local_files[*]}"
         continue
     fi
 
@@ -100,16 +117,7 @@ for t in $TASK_LIST; do
     cp -r "$tdir/input/." "$work/"
     git -C "$work" init -q
     git -C "$work" config user.email ab@local && git -C "$work" config user.name ab
-
-    local_files=()
-    for f in "${inputs[@]}"; do local_files+=("$(basename "$f")"); done
-    prompt=$(cat "$prompt_file")
     start=$(date +%s)
-
-    if [[ $DRY -eq 1 ]]; then
-        echo "[dry] $AGENT/persistent/$t pos=$POS hist=$HIST_FILE files=${local_files[*]}"
-        continue
-    fi
 
     # Persistent session: shared chat history accumulates across tasks.
     # Wake-only injection pinned explicitly (was the agent-context.sh default;
@@ -122,8 +130,7 @@ for t in $TASK_LIST; do
     rc=$?
     end=$(date +%s)
 
-    local crc check_out
-    check_out=$(python3 "$check" "$work" 2>&1); crc=$?
+    crc=0; check_out=$(python3 "$check" "$work" 2>&1) || crc=$?
     check_tail=$(printf '%s\n' "$check_out" | tail -3 | tr '\n' ' ' | cut -c1-200)
     [[ $crc -eq 0 ]] && pass=1 || pass=0
     # "Tokens:" trailer: sent may be '<1k' or '6.5k', received is a raw count.
@@ -135,7 +142,7 @@ for t in $TASK_LIST; do
 
     TS="$(date -Is)" RC=$rc PASS=$pass WALL=$((end-start)) TOK="$tok" APIERR="$apierr" \
     CHECK="$check_tail" AGENT="$AGENT" TASK="$t" POS=$POS OUT="$OUT" \
-    HARNESS="$HARNESS" WAKE="$WAKE" REPO="$REPO" \
+    HARNESS="$HARNESS" WAKE="$WAKE" REPO="$REPO" HIST_DIR="$HIST_DIR" \
     python3 - <<'PY'
 import json, os
 rec = {"ts": os.environ["TS"], "agent": os.environ["AGENT"],
@@ -146,9 +153,9 @@ rec = {"ts": os.environ["TS"], "agent": os.environ["AGENT"],
        "tokens": os.environ["TOK"], "api_error": os.environ["APIERR"] == "true",
        "check_tail": os.environ["CHECK"],
        "harness": os.environ["HARNESS"], "wake": os.environ["WAKE"],
-       "repo": os.environ["REPO"]}
+       "repo": os.environ["REPO"], "history": os.environ["HIST_DIR"]}
 open(os.environ["OUT"], "a").write(json.dumps(rec) + "\n")
 print(json.dumps(rec))
 PY
-done
+done <<< "$TASK_LIST"
 echo "done -> $OUT (history: $HIST_FILE)"

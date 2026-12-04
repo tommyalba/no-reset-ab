@@ -11,7 +11,8 @@
 # per cell. --resume skips (agent, condition, task) cells already present in
 # --out — it continues a run, it does not retry failures; delete a record to
 # rerun that cell. With --resume and no --out, the newest matching
-# results/ab-<agent>-<condition>-*.jsonl is used.
+# results/ab-<agent>-<condition>-*.jsonl is used. --dry-run prints the plan
+# without touching workspaces.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -55,8 +56,15 @@ REPO=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo "nogit")
 if [[ "$TASKS" == "all" ]]; then
     TASK_LIST=$(ls "$TASKS_DIR" | grep '^t[0-9]' | sort)
 else
-    TASK_LIST=$(echo "$TASKS" | tr ',' ' ')
+    TASK_LIST=$(echo "$TASKS" | tr ',' '\n')
 fi
+
+# Fixed-string resume check: order-independent, no regex pitfalls.
+already_done() { # $1=task
+    [[ $RESUME -eq 1 && -f "$OUT" ]] || return 1
+    grep -F "\"task\": \"$1\"" "$OUT" | grep -F "\"agent\": \"$AGENT\"" \
+        | grep -qF "\"condition\": \"$CONDITION\""
+}
 
 run_cell() {
     local task="$1"
@@ -67,10 +75,20 @@ run_cell() {
     [[ -d "$tdir/input" ]] || { echo "skip $task: no input/" >&2; return 0; }
     [[ -f "$prompt_file" && -f "$check" ]] || { echo "skip $task: missing prompt.txt/check.py" >&2; return 0; }
 
+    # Files to hand aider: every regular file under input/, repo-relative.
+    local files=() f
+    while IFS= read -r f; do files+=("${f#./}"); done \
+        < <(cd "$tdir/input" && find . -type f | sort)
+    ((${#files[@]})) || { echo "skip $task: empty input/" >&2; return 0; }
+
     # --resume: skip cells already recorded in OUT.
-    if [[ $RESUME -eq 1 && -f "$OUT" ]] && \
-       grep -q "\"agent\": \"$AGENT\".*\"condition\": \"$CONDITION\".*\"task\": \"$task\"" "$OUT"; then
+    if already_done "$task"; then
         echo "[resume] skip $AGENT/$CONDITION/$task (already in $OUT)"
+        return 0
+    fi
+
+    if [[ $DRY -eq 1 ]]; then
+        echo "[dry] $AGENT/$CONDITION/$task -> $WRAP --message <prompt> ${files[*]} (in $work)"
         return 0
     fi
 
@@ -81,21 +99,9 @@ run_cell() {
     git -C "$work" init -q
     git -C "$work" config user.email ab@local && git -C "$work" config user.name ab
 
-    # Pass every copied file to aider (fixtures may be multi-file).
-    local files=() f base
-    for f in "$work"/*; do
-        [[ -f "$f" ]] && files+=("$(basename "$f")")
-    done
-    ((${#files[@]})) || { echo "skip $task: empty input/" >&2; return 0; }
-
     local prompt; prompt=$(cat "$prompt_file")
-    local start end rc pass log tok apierr check_tail
+    local start end rc pass log tok apierr check_tail crc check_out
     start=$(date +%s)
-
-    if [[ $DRY -eq 1 ]]; then
-        echo "[dry] $AGENT/$CONDITION/$task -> $WRAP --message <prompt> ${files[*]} (in $work)"
-        return 0
-    fi
 
     log="$tdir/agent-${AGENT}-${CONDITION}.log"
     ( cd "$work" && \
@@ -112,7 +118,6 @@ run_cell() {
     rc=$?
     end=$(date +%s)
 
-    local crc check_out
     check_out=$(python3 "$check" "$work" 2>&1); crc=$?
     check_tail=$(printf '%s\n' "$check_out" | tail -3 | tr '\n' ' ' | cut -c1-200)
     [[ $crc -eq 0 ]] && pass=1 || pass=0
@@ -141,7 +146,7 @@ print(json.dumps(rec))
 PY
 }
 
-for t in $TASK_LIST; do
-    run_cell "$t"
-done
+while IFS= read -r t; do
+    [[ -n "$t" ]] && run_cell "$t"
+done <<< "$TASK_LIST"
 echo "done -> $OUT"
