@@ -1,4 +1,6 @@
 fixtures/tasks/*/work/
+fixtures/tasks/*/work-seq/
+fixtures/tasks/*/agent-*.log
 results/
 __pycache__/
 .aider*

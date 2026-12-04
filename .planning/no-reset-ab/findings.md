@@ -38,3 +38,185 @@
 - Added third condition `wake` (AGENT_WAKE_ONLY=1 → only
   .memo-wake-cache.md ~5k tokens): fits both tiers. Running now —
   isolates the OptMem-carryover question from bundle-size overflow.
+
+## Final results (2026-12-02, all 48+24 cells complete)
+
+| agent | minimal | wake | full |
+|---|---|---|---|
+| groq gpt-oss-120b | 12/12 (155s) | 12/12 (803s) | 0/12 — TPM RateLimitError |
+| local Qwen3.5-4B | 12/12 (1084s) | 12/12 (2594s) | 0/12 — ctx BadRequestError |
+
+Verdicts:
+- H1 (carryover degrades weak tier): NOT reproduced — wake injection
+  preserved 12/12 on both tiers. Caveat: these are fresh-session single
+  tasks, not No Reset's sequential-accumulation regime; a true replication
+  needs multi-task sessions.
+- H2 (bundle too large): CONFIRMED — full bundle is a hard failure on
+  both aider tiers, not a soft degradation.
+- Wall cost of wake: ~5x groq, ~2.4x local — memory injection is not free.
+
+Action taken: agent-context.sh now defaults aider injection to wake-cache
+only; AGENT_FULL_CONTEXT=1 restores the full bundle.
+
+## Phase 6 interim — persistent sessions hit a hard context ceiling
+
+- Bug: position field `${t#t}` broke JSONL writes; fixed (POS counter).
+  Affected both seq runs' recording; groq run completed aider-side.
+- groq persistent (reconstructed from work-seq dirs + agent logs):
+  early tasks pass, then ~t06 onward every request exceeds Groq's
+  8000 TPM once chat history accumulates -> "Request too large" hard
+  failures, no edits. Valid tail tasks (t04-t12, untouched by the
+  accidental local rerun): 1/9 pass. t01-t03 compromised by rerun
+  collision, marked unknown.
+- Interpretation: the binding constraint on persistent sessions is not
+  gradual behavioral drift but a HARD context/TPM ceiling. Fresh-per-
+  task never accumulates; persistent dies mid-sequence on metered
+  providers. On local (8k ctx) the analogous ceiling is BadRequestError
+  unless aider's chat-history summarization engages.
+- Next arms to test: persistent + --max-chat-history-tokens cap
+  (forced summarization) = the actual mitigation.
+
+## Interim: latency asymptote (local persistent, positions 1-10)
+
+pass 10/10 but wall_s: 399,134,125,139,144,531,641,810,1872,2947.
+Superlinear growth after pos 5; consistent with KV/context accumulation
+on 8k ctx, 2 threads. Pass-rate unaffected so far — degradation is
+cost/latency, not accuracy (yet). groq persistent died of TPM ceiling
+~pos 6 instead. Two failure modes, same root: finite context budget.
+pos 11: pass, 1431s (variance high; t10 outlier at 2947s).
+
+## FINAL: local persistent complete — 12/12 pass
+
+Full series (seq-local.log): positions 1-12 all pass.
+wall_s: 399,134,125,139,144,531,641,810,1872,2947,1431,594*.
+*t12 resumed via --restore-chat-history after OOM kill; 594s reflects
+single-task context, not comparable to in-sequence cost.
+
+Conclusions (workshop-paper grade):
+- Pass rate holds to 12/12 on 4B local even at ~25x latency inflation.
+- Degradation mode = latency asymptote, not accuracy drift, on local.
+- On metered cloud (groq 8k TPM) the same accumulation is a HARD
+  ceiling ~position 6 (1/9 tail). Fresh-per-task resets budget.
+- Practical policy: fresh-per-task for metered providers; persistent
+  acceptable on local only if latency budget tolerates ~25x by task 10.
+- Next arm (paper-worthy): --max-chat-history-tokens summarization.
+
+## agent-audit calibration v1 (groq auditor, 24 labeled cells)
+
+Dataset: 12 verified-pass workspaces (seq-local work-seq) + 12 stub
+clones at root commit (no-op fail = dominant real fail mode).
+Packet v2 = task + last-commit diff + full file contents + before-change
+content + deterministic check.py output w/ exit code.
+
+Result: 23/24 correct. Sole FP: t02-fix-add pass cell — groq gpt-oss-120b
+confabulated "missing functions" (subtract/divide/safe_divide/...)
+at confidence 0.99, twice, even with before-change content proving
+otherwise. Prompt-injection-style fix attempts did not help; this is a
+model-capability limit, not a packet bug.
+
+Fixes applied during calibration:
+- packet now includes full file contents + before-change + grader
+  exit-code label (v1->v2; v1 had 1 additional FP from diff-only view)
+- --check flag added; --auditor router added (needs 9ROUTER_* env)
+
+Open: Gemini/cloud auditor rate-limited (daily quota); local auditor
+test on t02 pending. Recommendation stands: audit verdicts advisory
+only until FP rate measured on harder/partial-fail cells; consider
+requiring auditor fail + human confirm for gating.
+
+## Cross-check resolution (2026-12-04)
+
+- Local auditor (Qwen3.5-4B, AGENT_NO_CONTEXT=1) on the disputed t02
+  cell: PASS @1.0 — no confabulation. Groq's missing-functions claim
+  confirmed as gpt-oss-120b-specific weakness, not packet ambiguity.
+- AGENT_NO_CONTEXT=1 now default inside agent-audit auditor call:
+  auditors must not inherit fleet memory (independence + ~1-2k token
+  savings — local ctx overflowed at 8227>8192 before this fix).
+- --auditor router added but UNTESTED: needs 9ROUTER_API_KEY+
+  9ROUTER_MODEL env (not yet in cloud.env; 9router models listed incl
+  kimi-k2.5, glm-5, qwen3.5-plus via alicode-*).
+
+Calibration bottom line: groq auditor 23/24 on easy-stratum cells,
+fail-mode = confident confabulation on minimal files. Advisory-only
+until tested on partial-fail/subtle-bug cells; for gating require
+verdict=fail AND human confirm, or dual-auditor agreement.
+
+## Calibration v2 — partial-fail cells (2026-12-04)
+
+6 hand-crafted plausible-but-wrong impls (commit-as-agent-output):
+order-of-checks bug, missing normalization, inverted bsearch compare
+(STEALTH: passes check.py, actually wrong), exponential fib, forgot-
+header csvsum, char-reversal instead of word-reversal.
+
+Result: 6/6 detected by groq auditor @0.99 — including the stealth
+bsearch bug that the deterministic grader CANNOT see (check.py exit 0
+in packet, auditor still failed it on code inspection). This is the
+core value proposition confirmed: auditor > grader on subtle bugs.
+
+Fleet bugs found by calibration itself:
+- cloud-aider `${9ROUTER_API_KEY:-}` bad substitution — router provider
+  AND groq->router failover were both dead code. Renamed to
+  ROUTER_API_KEY/ROUTER_MODEL/ROUTER_BASE_URL; ROUTER.md updated.
+  Router env still unset — provider remains unconfigured.
+- agent-audit packet dumped committed .pyc binaries -> aider
+  UnicodeEncodeError crash. Fixed: skip __pycache__/binary exts +
+  tr -d nulls.
+
+Updated tally: groq auditor 29/30 labeled cells (1 confabulation FP).
+
+## ERRATA (agy peer review, 2026-12-04 — verdict: flawed)
+
+Verified corrections to earlier claims:
+- groq persistent tail is **2/9 pass** (t04+t05 passed), not 1/9.
+- Local tokens-sent **plateaus at ~7.0k from t06 on** — aider's
+  weak-model summarization was ALREADY silently engaging. The
+  "unbounded context accumulation" mechanism is wrong for local;
+  wall-time growth is confounded (summarization overhead, system
+  variance, pre-OOM memory pressure). "Latency asymptote" claim
+  downgraded to "unexplained wall-time inflation, mechanism unclear".
+- groq wake ~5x wall = **rate-limit backoff** (8k TPM quota per
+  ~6.5k-token request), not inference latency.
+- Position is 100% confounded with task identity (fixed t01-t12
+  order, roughly increasing difficulty) — "later position" effects
+  cannot be separated from task effects.
+- Ceiling effect: 12/12 everywhere => H1 unfalsifiable on this suite.
+- H3 (token deltas) never measured.
+
+Runner bugs confirmed: `full` condition now silently runs wake
+(AGENT_FULL_CONTEXT not set post agent-context.sh flip); no
+--agent/--condition validation; unquoted task splitting; Python
+heredoc interpolation (the seq-groq JSONL-loss bug); rc masks
+API failures; .gitignore misses work-seq/; no resume/checkpoint;
+no provenance fields (git SHA, model, context hash) in JSONL.
+
+Surviving claims: bundle-size failure (full 0/12 both tiers) is
+real but now explained as ctx/TPM overflow at injection time;
+wake-vs-minimal 12/12 both tiers stands (though ceiling-limited);
+persistent local 12/12 stands; groq persistent hard-ceiling ~t06
+stands (mechanism = cumulative TPM spend, verified).
+
+Minimum fixes before any paper: harder task suite (sub-100% baseline),
+counterbalanced order x>=3 seeds, AGENT_NO_CONTEXT arm, runner fixes
+above, token/error telemetry in JSONL, per-position history snapshots.
+
+## Runner hardening (2026-12-04, post agy review)
+
+Both runners rewritten; all review-listed runner bugs addressed:
+
+- `--agent`/`--condition` validated (local|groq; minimal|wake|full).
+- `full` now sets `AGENT_FULL_CONTEXT=1` explicitly (was silently wake).
+- Python heredocs replaced with env-var passing (kills interpolation bugs).
+- `--resume` on both scripts: skips cells already in --out; run-seq reuses
+  newest seq-work/<agent>-* chat-history.md so the persistent session
+  survives crashes (verified: skips t01-t03 against real JSONL).
+- Telemetry per record: `tokens` (aider "Tokens: sent/received" line),
+  `api_error` (RateLimit/BadRequest/Request-too-large grep — rc=0 no longer
+  masks API failures), `harness` (agent-context.sh sha256[:12]), `repo`
+  (git HEAD). Old JSONL records lack these fields — treat as schema v1.
+- `.gitignore` covers work-seq/, agent-*.log; 55 tracked run artifacts
+  untracked via `git rm --cached`.
+- run-seq.sh now committed (was untracked).
+
+Still open from review (phase-7 scope, not runner bugs): harder task suite
+(sub-100% baseline), counterbalanced order x>=3 seeds, AGENT_NO_CONTEXT arm,
+per-position history snapshots.

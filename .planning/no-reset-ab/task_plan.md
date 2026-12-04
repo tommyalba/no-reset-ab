@@ -32,13 +32,24 @@ accuracy holds (the paper's "60% fewer tokens" behavior change).
 
 ## Phases
 
-**Status:** phase 4 running
+**Status:** phases 4-6 complete; phase 7 in progress (summarization arm next)
 
 1. Build fixture suite + graders — **complete**
 2. Build runner script (`run-ab.sh`) with per-run logging — **complete**
 3. Smoke test: 1 task × all 4 cells — **complete** (groq 17s, local 433s, both pass)
-4. Full run (48 cells), checkpointed — **in_progress** (launched 18:16, groq first)
-5. Analysis: per-tier condition deltas, write findings + verdict — pending
+4. Full run (48 cells), checkpointed — **complete** (groq+local ×
+   minimal/wake/full; full-bundle 0/12 both tiers = bundle-size failure)
+5. Analysis: per-tier condition deltas, write findings + verdict —
+   **complete** (see findings.md: wake 12/12 both tiers ~2.4-5x wall;
+   minimal 12/12; full 0/12 ctx/TPM overflow; bundle SIZE not content)
+6. Persistent-session replication (run-seq.sh) — **complete**: local
+   12/12 pass w/ latency asymptote 125s→2947s; groq died pos ~6 on
+   8000 TPM ceiling (1/9 tail). t12 resumed via --restore-chat-history.
+7. Paper decision + extensions — **in_progress**: summarization arm
+   (--max-chat-history-tokens) is next; then harder fixtures; then
+   deep-research positioning; then academic-pipeline if delta holds.
+8. agent-audit calibration (side quest, done 2026-12-04): 29/30 groq;
+   auditor catches stealth bugs graders miss. Verdicts advisory-only.
 
 ## Decisions
 
@@ -55,3 +66,37 @@ accuracy holds (the paper's "60% fewer tokens" behavior change).
   inside each `work/` (aider repo-root = work dir) + restoring inputs via
   `git show cfbe517:<path>`; polluted result cells discarded. Lesson:
   per-cell isolation needs its own VCS root, not just a subdirectory.
+
+## Phase 6 — No Reset replication (persistent sessions)
+
+- run-seq.sh: persistent arm = shared --chat-history-file +
+  --restore-chat-history across all 12 tasks in fixed order; fresh work/
+  dir per task (new file, accumulated conversation — the fleet regime).
+- Baseline = existing ab-{local,groq}-wake runs (fresh-per-task, wake
+  injection = new production default).
+- Metric: per-position pass + wall_s; degradation signature = pass slope
+  and behavioral drift, not just final score.
+- Agents: local + groq, launched 2026-12-02 ~21:16.
+
+## Phase 7 — paper decision + handoff state (2026-12-02 late)
+
+Decision: pursue as WORKSHOP PAPER / technical report, not main-track.
+Novelty = persistent-session eval on small local models (4B/CPU/8k ctx)
+where sessions hit a hard context/TPM ceiling + latency asymptote,
+not gradual drift (No Reset regime is frontier models w/ big ctx).
+
+Required before writing:
+1. Summarization arm: run-seq.sh + --max-chat-history-tokens cap —
+   the actual intervention question (does bounded history prevent the
+   ceiling AND the drift?). ~2h local compute.
+2. Harder tasks: add 5-10 non-trivial fixtures (current 12 are
+   single-file easy stratum).
+3. deep-research positioning pass: delta vs No Reset (2611.41417),
+   HandsOffBench (2612.01122), DC-Bench (2612.01503).
+4. Then academic-pipeline if delta holds.
+
+Compute constraint: local cells now 25-50min at position 10+; a
+paper-grade study needs budget planning or cloud-aider arms.
+
+Trace review: CLEAN for t01-t10 (no grader access, no fixture keying;
+t07 agent wrote own sortcheck.py = good practice). Recheck t11/t12.
