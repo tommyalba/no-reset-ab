@@ -8,7 +8,12 @@
 # Usage:
 #   ./run-seq.sh --agent local|groq [--tasks t01-fizzbuzz,...|all]
 #                [--out results/seq-*.jsonl] [--history-dir DIR]
+#                [--hist-cap N] [--order-seed N] [--no-context]
 #                [--resume] [--dry-run]
+#
+# --hist-cap N: pass --max-chat-history-tokens N to aider (summarization arm).
+# --order-seed N: deterministic shuffle of the task list (counterbalancing);
+#   position = slot in the executed sequence, task_index = sorted-list index.
 #
 # --resume: reuse a chat history and skip tasks already recorded in --out.
 # History dir resolution order: --history-dir > newest seq-work/<agent>-*
@@ -23,7 +28,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 TASKS_DIR="$ROOT/fixtures/tasks"
-AGENT="" TASKS="all" OUT="" DRY=0 RESUME=0 HIST_DIR=""
+AGENT="" TASKS="all" OUT="" DRY=0 RESUME=0 HIST_DIR="" HIST_CAP="" ORDER_SEED="" NOCTX=0
 SEQ_ROOT="$ROOT/results/seq-work"
 
 while [[ $# -gt 0 ]]; do
@@ -32,6 +37,9 @@ while [[ $# -gt 0 ]]; do
         --tasks) TASKS="${2:?--tasks needs a value}"; shift 2 ;;
         --out) OUT="${2:?--out needs a value}"; shift 2 ;;
         --history-dir) HIST_DIR="${2:?--history-dir needs a value}"; shift 2 ;;
+        --hist-cap) HIST_CAP="${2:?--hist-cap needs a value}"; shift 2 ;;
+        --order-seed) ORDER_SEED="${2:?--order-seed needs a value}"; shift 2 ;;
+        --no-context) NOCTX=1; shift ;;
         --resume) RESUME=1; shift ;;
         --dry-run) DRY=1; shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -65,6 +73,11 @@ else
     TASK_LIST=$(echo "$TASKS" | tr ',' '\n')
 fi
 
+# Counterbalanced order: deterministic shuffle per seed.
+if [[ -n "$ORDER_SEED" ]]; then
+    TASK_LIST=$(printf '%s\n' "$TASK_LIST" | shuf --random-source=<(yes "$ORDER_SEED" | tr -d '\n'))
+fi
+
 # History dir: explicit --history-dir wins; --resume scans newest->oldest for
 # a dir that actually has chat-history.md; otherwise a fresh timestamped dir.
 if [[ -z "$HIST_DIR" ]]; then
@@ -86,9 +99,11 @@ echo "history: $HIST_FILE"
 
 while IFS= read -r t; do
     [[ -n "$t" ]] || continue
-    # position = index in the full sorted task list (stable across subsets/resume)
-    POS=$(printf '%s\n' "$ALL_TASKS" | grep -nxF "$t" | cut -d: -f1 | head -1)
-    [[ -n "$POS" ]] || { echo "skip unknown task $t" >&2; continue; }
+    # position = slot in the executed sequence (stable for a given order);
+    # task_index = index in the sorted fixture list (stable task identity).
+    POS=$(printf '%s\n' "$TASK_LIST" | grep -nxF "$t" | cut -d: -f1 | head -1)
+    TASK_INDEX=$(printf '%s\n' "$ALL_TASKS" | grep -nxF "$t" | cut -d: -f1 | head -1)
+    [[ -n "$POS" && -n "$TASK_INDEX" ]] || { echo "skip unknown task $t" >&2; continue; }
     tdir="$TASKS_DIR/$t"
     work="$tdir/work-seq"
     prompt_file="$tdir/prompt.txt"
@@ -125,13 +140,23 @@ while IFS= read -r t; do
     # Persistent session: shared chat history accumulates across tasks.
     # Wake-only injection pinned explicitly (was the agent-context.sh default;
     # pinning keeps the arm stable if the default ever flips again).
+    # --hist-cap N bounds history -> aider summarizes past the soft limit.
     log="$tdir/agent-${AGENT}-seq.log"
+    CAP_ARGS=()
+    [[ -n "$HIST_CAP" ]] && CAP_ARGS=(--max-chat-history-tokens "$HIST_CAP")
+    CTX_ENV=()
+    [[ $NOCTX -eq 1 ]] && CTX_ENV=(AGENT_NO_CONTEXT=1)
     ( cd "$work" && \
-      AGENT_WAKE_ONLY=1 $WRAP --message "$prompt" --yes "${local_files[@]}" \
+      env "${CTX_ENV[@]}" AGENT_WAKE_ONLY=1 $WRAP --message "$prompt" --yes "${local_files[@]}" \
+          "${CAP_ARGS[@]}" \
           --chat-history-file "$HIST_FILE" --restore-chat-history \
           >"$log" 2>&1 )
     rc=$?
     end=$(date +%s)
+
+    # Per-position snapshot of the accumulated history (drift forensics).
+    [[ -f "$HIST_FILE" ]] && { mkdir -p "$HIST_DIR/snapshots"; \
+        cp "$HIST_FILE" "$HIST_DIR/snapshots/pos-$TASK_INDEX-$t.md"; }
 
     crc=0; check_out=$(python3 "$check" "$work" 2>&1) || crc=$?
     check_tail=$(printf '%s\n' "$check_out" | tail -3 | tr '\n' ' ' | cut -c1-200)
@@ -144,13 +169,17 @@ while IFS= read -r t; do
        && ! grep -qE "Tokens: .* received" "$log"; then apierr=true; else apierr=false; fi
 
     TS="$(date -Is)" RC=$rc PASS=$pass WALL=$((end-start)) TOK="$tok" APIERR="$apierr" \
-    CHECK="$check_tail" AGENT="$AGENT" TASK="$t" POS=$POS OUT="$OUT" \
+    CHECK="$check_tail" AGENT="$AGENT" TASK="$t" POS=$POS TASK_INDEX=$TASK_INDEX \
+    HIST_CAP="$HIST_CAP" ORDER_SEED="$ORDER_SEED" OUT="$OUT" \
     HARNESS="$HARNESS" WAKE="$WAKE" REPO="$REPO" HIST_DIR="$HIST_DIR" \
     python3 - <<'PY'
 import json, os
 rec = {"ts": os.environ["TS"], "agent": os.environ["AGENT"],
        "condition": "persistent", "task": os.environ["TASK"],
        "position": int(os.environ["POS"]),
+       "task_index": int(os.environ["TASK_INDEX"]),
+       "hist_cap": os.environ["HIST_CAP"] or None,
+       "order_seed": os.environ["ORDER_SEED"] or None,
        "rc": int(os.environ["RC"]), "pass": int(os.environ["PASS"]),
        "wall_s": int(os.environ["WALL"]),
        "tokens": os.environ["TOK"], "api_error": os.environ["APIERR"] == "true",

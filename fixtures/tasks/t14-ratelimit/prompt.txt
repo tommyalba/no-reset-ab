@@ -1,0 +1,1 @@
+Two files: clock.py provides a FakeClock for tests; limiter.py must implement RateLimiter using clock.now() so tests can control time. Spec: allow(key) returns True if fewer than `limit` calls for that key occurred within the last `window` seconds (inclusive of now), else False and does NOT consume a slot. Each key has an independent budget. Only edit limiter.py.

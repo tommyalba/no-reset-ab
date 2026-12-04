@@ -1,0 +1,1 @@
+Two files: cart.py holds Cart/Item; pricing.py must implement total_price(cart) per this spec: sum item.price*qty, then apply discount — 10% if cart has >=3 distinct item types (by name), 5% if subtotal >= 100, else 0; discounts do NOT stack (take the larger). Return value rounded to 2 decimals. Only edit pricing.py.

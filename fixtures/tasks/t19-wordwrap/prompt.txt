@@ -1,0 +1,1 @@
+Implement wrap_text(text, width) in wrap.py: greedy word wrap; words longer than width are placed on their own line unbroken; collapse runs of whitespace between words to single spaces; never emit trailing/leading spaces on a line; empty text -> "". Return the wrapped text with lines joined by \n. Only edit wrap.py.

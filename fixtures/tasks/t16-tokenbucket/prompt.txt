@@ -1,0 +1,1 @@
+bucket.py implements a token bucket but has a bug: after long idle periods the bucket over-refills beyond capacity, and consume() sometimes returns True when it should be False. Read the code, find and fix the bug(s). Only edit bucket.py. Do not change the public API.
