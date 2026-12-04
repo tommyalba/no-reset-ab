@@ -2,7 +2,7 @@
 # run-ab.sh — No Reset A/B harness: agent × context-condition × task.
 #
 # Usage:
-#   ./run-ab.sh --agent local|groq --condition minimal|wake|full
+#   ./run-ab.sh --agent local|groq --condition minimal|wake|full|prod
 #               [--tasks t01-fizzbuzz,t02-fix-add|all] [--out results/run-<ts>.jsonl]
 #               [--resume] [--dry-run]
 #
@@ -31,7 +31,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ "$AGENT" == "local" || "$AGENT" == "groq" ]] || { echo "--agent must be local|groq" >&2; exit 2; }
-[[ "$CONDITION" == "minimal" || "$CONDITION" == "wake" || "$CONDITION" == "full" ]] \
+[[ "$CONDITION" == "minimal" || "$CONDITION" == "wake" || "$CONDITION" == "full" || "$CONDITION" == "prod" ]] \
     || { echo "--condition must be minimal|wake|full" >&2; exit 2; }
 [[ "$AGENT" == "local" ]] && WRAP=local-aider || WRAP="cloud-aider --provider groq"
 
@@ -113,6 +113,9 @@ run_cell() {
               </dev/null >"$log" 2>&1
       elif [[ "$CONDITION" == "wake" ]]; then
           AGENT_WAKE_ONLY=1 $WRAP --message "$prompt" --yes "${files[@]}" \
+              </dev/null >"$log" 2>&1
+      elif [[ "$CONDITION" == "prod" ]]; then
+          $WRAP --message "$prompt" --yes "${files[@]}" \
               </dev/null >"$log" 2>&1
       else
           AGENT_FULL_CONTEXT=1 $WRAP --message "$prompt" --yes "${files[@]}" \
