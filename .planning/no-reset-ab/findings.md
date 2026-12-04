@@ -281,3 +281,23 @@ residual risk: only happy-path mock testing, no live-cell regression run.
   no-context persistent arm — sequenced to avoid groq TPM / llama-server
   contention.
 - Smoke: groq t01+t13 with cap passed both (26s/61s); t13 not impossible.
+
+## Phase 7 live-fire bugs found by running (2026-12-04)
+
+Two runner bugs only manifest under real concurrent/iterated execution;
+agy's "not run-ID scoped" prediction materialized:
+
+1. **stdin-eating while-read**: `while IFS= read` loops feed TASK_LIST via
+   herestring; aider inherited stdin and consumed remaining task names ->
+   groq run did 1 task then "done". Fixed: `</dev/null` on all aider calls
+   in both runners (run-ab had same latent bug post-r3 rewrite).
+2. **Shared work-seq/ across agents**: groq+local seq runs launched in
+   parallel rm-rf'd each other's per-task workspaces mid-cell
+   (getcwd FileNotFoundError, rc=1). Fixed: work dir + agent log now
+   suffixed with RUN_ID (basename of HIST_DIR for seq, OUT for ab).
+   .gitignore widened to work*/.
+3. cc-safety-net blocked `rm -rf` cleanup from home cwd; quarantined
+   aborted run dirs to /tmp/ab-quarantine instead.
+
+phase7-queue.sh launched per tier: waits for tier idle, then runs
+ab-wake hard baseline -> no-context persistent -> seed-2 counterbalanced.
