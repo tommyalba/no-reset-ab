@@ -220,3 +220,32 @@ Both runners rewritten; all review-listed runner bugs addressed:
 Still open from review (phase-7 scope, not runner bugs): harder task suite
 (sub-100% baseline), counterbalanced order x>=3 seeds, AGENT_NO_CONTEXT arm,
 per-position history snapshots.
+
+## Runner hardening round 2 (2026-12-04, agy re-review response)
+
+agy re-review verdict: partial — confirmed round-1 fixes, found 6 new
+issues, all addressed in working tree (uncommitted at time of writing):
+
+- tokens regex matched 0/66 real log lines (received unscaled, sent '<1k')
+  -> now `[0-9.]+k? sent, [0-9.]+k? received`; verified against live logs.
+- api_error false-positived on retried RateLimitError -> now requires
+  error pattern AND no "Tokens: ... received" completion line.
+- run-seq --resume picked newest seq-work dir even if empty -> scans
+  newest->oldest for first dir containing chat-history.md.
+- --resume without --out regenerated OUT so nothing skipped -> resume now
+  defaults OUT to newest matching results/*.jsonl (both scripts).
+- POS shifted on unknown tasks / restarted on subsets -> position now =
+  index in full sorted task list (verified: subset resume gives pos 1/4/12).
+- check.py output discarded -> check_tail (last 3 lines, 200 chars) recorded;
+  pass now from exit code, not output emptiness.
+- head -1 blocked multi-file fixtures -> runners copy all of input/ and
+  pass every file to aider (enables the harder-suite phase).
+- run-seq pins AGENT_WAKE_ONLY=1 explicitly (same silent-default-flip bug
+  class as `full`).
+- Provenance adds wake-cache hash + repo dirty flag. Usage strings show
+  real task names. --flag-without-value guarded (${2:?}).
+- Documented: --resume continues, does not retry failures (delete record).
+
+Still open (phase-7, unchanged): harder task suite, counterbalanced
+order x>=3 seeds, AGENT_NO_CONTEXT persistent arm, summarization arm,
+per-position history snapshots, n=1 seeds.
