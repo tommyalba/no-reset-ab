@@ -43,7 +43,7 @@ NOT a library — scripts + fixtures + JSONL results.
 ## Conventions
 
 - One JSONL record per cell; append-only. Schema v2 fields:
-  `tokens`, `api_error`, `check_tail`, `harness`, `wake`, `repo`,
+  `tokens`, `api_error`, `error_kind` (rate_limit|ctx_overflow|server|conn_or_badreq|none), `check_tail`, `harness`, `wake`, `repo`,
   `history`, `task_index`, `hist_cap`, `order_seed` (v1 records lack these).
 - `position` = slot in executed sequence; `task_index` = sorted fixture
   index. With `--order-seed`, position≠task_index by design.

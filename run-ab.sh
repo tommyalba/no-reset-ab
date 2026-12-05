@@ -131,10 +131,19 @@ run_cell() {
     tok=$(grep -oE "Tokens: [0-9.]+k? sent, [0-9.]+k? received" "$log" | tail -1 | sed 's/Tokens: //')
     # api_error only when the run errored AND never completed a request —
     # transient RateLimitError retries that succeed still print "Tokens:".
+    # error_kind splits the conflated bucket: rate_limit (quota/TPM),
+    # ctx_overflow (request too large), server, conn_or_badreq.
+    apierr=false; errkind=none
     if grep -qiE "RateLimitError|BadRequestError|Request too large|InternalServerError|APIConnectionError" "$log" \
-       && ! grep -qE "Tokens: .* received" "$log"; then apierr=true; else apierr=false; fi
+       && ! grep -qE "Tokens: .* received" "$log"; then
+        apierr=true
+        if   grep -qiE "RateLimitError" "$log"; then errkind=rate_limit
+        elif grep -qiE "Request too large" "$log"; then errkind=ctx_overflow
+        elif grep -qiE "InternalServerError" "$log"; then errkind=server
+        else errkind=conn_or_badreq; fi
+    fi
 
-    TS="$(date -Is)" RC=$rc PASS=$pass WALL=$((end-start)) TOK="$tok" APIERR="$apierr" \
+    TS="$(date -Is)" RC=$rc PASS=$pass WALL=$((end-start)) TOK="$tok" APIERR="$apierr" ERRKIND="$errkind" \
     CHECK="$check_tail" AGENT="$AGENT" COND="$CONDITION" TASK="$task" OUT="$OUT" \
     HARNESS="$HARNESS" WAKE="$WAKE" REPO="$REPO" \
     python3 - <<'PY'
@@ -144,6 +153,7 @@ rec = {"ts": os.environ["TS"], "agent": os.environ["AGENT"],
        "rc": int(os.environ["RC"]), "pass": int(os.environ["PASS"]),
        "wall_s": int(os.environ["WALL"]),
        "tokens": os.environ["TOK"], "api_error": os.environ["APIERR"] == "true",
+       "error_kind": os.environ.get("ERRKIND", "none"),
        "check_tail": os.environ["CHECK"],
        "harness": os.environ["HARNESS"], "wake": os.environ["WAKE"],
        "repo": os.environ["REPO"]}
