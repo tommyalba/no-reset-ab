@@ -12,13 +12,11 @@ wait_tier() {
 step() { echo "[$(date -Is)] $TIER: $*"; }
 
 wait_tier
-step "ab-wake hard tasks"
-./run-ab.sh --agent "$TIER" --condition wake --tasks "$HARD" \
-    --out "results/ab-${TIER}-wake-hard-$(date +%Y%m%d-%H%M%S).jsonl" || true
+step "ab-wake hard tasks (resume)"
+./run-ab.sh --agent "$TIER" --condition wake --tasks "$HARD" --resume || true
 
 wait_tier
-step "seq no-context persistent"
-./run-seq.sh --agent "$TIER" --no-context \
-    --out "results/seq-${TIER}-noctx-s1.jsonl" || true
+step "seq no-context persistent (resume)"
+./run-seq.sh --agent "$TIER" --no-context --resume || true
 
 step "queue done (seed-2 trimmed for local)"
