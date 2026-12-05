@@ -313,3 +313,40 @@ CPU is the contended resource. phase7-queue-local.sh replaces
 phase7-queue.sh local instance (old pid killed; run-seq unaffected).
 Pause protocol if user needs CPU: SIGSTOP the run-seq pid; --resume
 continues per-cell.
+
+## harness-eval final analysis (2026-12-05, post-restart)
+
+Suite complete: hev-groq-023340 (19 rec) + hev-local-181644 (19 rec),
+prod condition. Summary rows in results/harness-eval.jsonl.
+
+### Headline: groq's 7/19 is a quota artifact, not capability
+
+- groq: 12/19 api_error (TPM ceiling), **7/7 pass on completed cells,
+  zero real failures**
+- local: 16/19 pass, 0 api_error — all failures are genuine task fails
+- Only overlap where both completed and diverged: t15-csvparse
+  (groq P 287s / local F 1000s) — the one real capability-gap cell
+- Local fails: t14-ratelimit, t15-csvparse, t17-mergeint — same hard
+  cluster as ab-local-wake-hard (t14,t17) minus t19-wordwrap which
+  passed here (758s)
+
+### Wall-time cost (HarnessTax proxy)
+
+local 119–1988s/cell vs groq 23–287s — ~6-10x slower but $0 and
+uninterruptible; groq cannot sustain sequential load at all
+(seq-groq-*: 12-19 api_error per 19-task arm vs seq-local 0 errors).
+
+### seq/ab arms (context-condition study)
+
+- ab minimal+wake: 12/12 both agents; full: 0/12 both (ctx overflow)
+- ab wake-hard: groq 6/7, local 4/7
+- seq-local-persistent 11/11 (truncated arm), noctx 14/19,
+  sum4096 8/19 with 10 api_error (summarization arm overflow counted
+  as api_error — schema note: api_error conflates quota+ctx overflow)
+
+### Consequence for fleet routing
+
+Local 4B is viable for well-scoped single-shot tasks (16/19) but hits
+a hard-task ceiling the cloud model clears; groq remains
+quota-fragile for sequential/batch work. fleet-run failover order
+(agy>gemini>kimi>...>local last) is consistent with this data.
