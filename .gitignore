@@ -1,5 +1,9 @@
 fixtures/tasks/*/work*/
 fixtures/tasks/*/agent-*.log
-results/
+results/*
+!results/seq-work/
+!results/seq-work/*/
+results/seq-work/*/*
+!results/seq-work/*/chat-history.md
 __pycache__/
 .aider*
