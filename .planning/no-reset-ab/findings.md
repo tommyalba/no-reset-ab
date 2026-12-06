@@ -20,7 +20,11 @@
 
 ## Results
 
-(pending)
+COMPLETE 2026-12-05 — all arms finished; full analysis in
+"harness-eval final analysis" section below + README.md findings.
+Headline: groq 7/19 = TPM artifact (7/7 completed passed, 0 real
+fails); local 16/19 real pass; wake-only injection 12/12 both;
+full bundle 0/12 both. Local fails: t14/t15/t17 hard cluster.
 
 ## Interim results (48 cells, 2026-12-02 ~18:52)
 

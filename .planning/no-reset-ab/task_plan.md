@@ -32,7 +32,7 @@ accuracy holds (the paper's "60% fewer tokens" behavior change).
 
 ## Phases
 
-**Status:** phases 4-6 complete; phase 7 in progress (summarization arm next)
+**Status:** ALL PHASES COMPLETE 2026-12-05 — see progress.md + findings.md final analysis; project closed as findings report (repo public, README carries results)
 
 1. Build fixture suite + graders — **complete**
 2. Build runner script (`run-ab.sh`) with per-run logging — **complete**
@@ -103,3 +103,10 @@ paper-grade study needs budget planning or cloud-aider arms.
 
 Trace review: CLEAN for t01-t10 (no grader access, no fixture keying;
 t07 agent wrote own sortcheck.py = good practice). Recheck t11/t12.
+
+RESOLVED 2026-12-05/06: all phase-7 arms ran to completion
+(seq-local-noctx 19/19, ab-local-wake-hard 4/7, hev-local 16/19,
+hev-groq 7/19=quota artifact). Paper decision superseded — user
+opted for public repo + README findings writeup instead of formal
+publication. harness-eval cost telemetry (error_kind, tokens/wall)
+added post-hoc for future harness comparisons.

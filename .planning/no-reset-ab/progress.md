@@ -58,3 +58,21 @@
   confounded with task; ceiling effect. Phase 7 scope expands:
   runner hardening + harder suite + counterbalancing are now
   prerequisites, not optional.
+
+- 2026-12-05: OOM reboot killed nothing — all arms had already
+  checkpointed. harness-eval local arm found COMPLETE on inspection
+  (19/19 records): local 16/19 pass, 0 api_error. Groq arm re-read:
+  7/19 headline = 12 api_error TPM artifacts; 7/7 completed cells
+  passed, zero real failures. t15-csvparse = only divergence cell.
+- 2026-12-05: HarnessTax telemetry added — run-ab.sh error_kind field
+  (rate_limit|ctx_overflow|server|conn_or_badreq); harness-eval
+  summary rows now carry tokens_sent/recv, wall_s_total, api_errors,
+  error_kinds. First data: local 117.3k tok/10.3ks wall vs groq
+  45.1k tok/1.8ks wall + 12 quota fails.
+- 2026-12-05: repo made PUBLIC; README rewritten with findings
+  section (blog-post magnitude). .aider* artifacts untracked +
+  purged from all history via git filter-repo (verified 0 objects
+  in fresh clone). 12 seq-work chat-history.md files now tracked
+  via gitignore exception.
+- 2026-12-06: planning docs reconciled — all arms complete, project
+  in findings-report state (no paper planned; README is the record).
