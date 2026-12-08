@@ -354,3 +354,32 @@ Local 4B is viable for well-scoped single-shot tasks (16/19) but hits
 a hard-task ceiling the cloud model clears; groq remains
 quota-fragile for sequential/batch work. fleet-run failover order
 (agy>gemini>kimi>...>local last) is consistent with this data.
+
+## harness-eval post-adopt-batch-1 (2026-12-08, after fleet harness changes)
+
+Suite complete: hev-local-062812 (19 rec) + hev-groq-170353 (19 rec),
+isolated mode, prod injection path, config_hash 4c7f7bebbe067b7a,
+label post-adopt-batch-1. Summary rows in results/harness-eval.jsonl.
+Contaminated predecessor hev-local-041925 renamed
+*-CONTAMINATED-llama-loading (llama-server was still loading; 8 cells
+burned as infra-failures, correctly discarded).
+
+### Scores vs 2026-12-05 baseline
+
+- local: **17/19** (was 16/19) — fails: t14-ratelimit (916s),
+  t19-wordwrap (822s). t19 passed on Dec-5 (758s) → single-cell
+  regression or noise; t14 is a persistent hard cell (failed both runs).
+- groq: **18/19** (was 7/19 quota-artifact; 7/7 real passes then) —
+  sole fail t14-ratelimit (95s), same hard cell as local. Quota
+  recovered; ~21min total wall, 0 api_error.
+
+### Interpretation
+
+- No harness regression from the 2026-12-08 adoption batch
+  (SESSION-BOOTSTRAP wake-adjacent prohibition, program.md
+  chunk+checkpoint rule, fleet-delegate --expect review gate,
+  agent-context/skill changes): local +1, groq at ceiling-minus-hard-cell.
+- Cross-agent agreement on t14-ratelimit (both fail) strengthens it as
+  a genuine task-difficulty cell rather than agent-specific weakness.
+- Local wall-time remains ~10-20x groq per cell but $0 and
+  quota-independent; routing conclusion unchanged.
