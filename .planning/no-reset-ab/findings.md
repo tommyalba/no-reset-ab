@@ -383,3 +383,14 @@ burned as infra-failures, correctly discarded).
   a genuine task-difficulty cell rather than agent-specific weakness.
 - Local wall-time remains ~10-20x groq per cell but $0 and
   quota-independent; routing conclusion unchanged.
+
+## 2026-12-08 — hev-seq-groq-215555 (seq/persistent, groq): 4/19, infra-limited
+
+19 records; pass only t01–t04. All 15 failures: api_error=true,
+error_kind=None, empty tokens, ~75s wall — aider emitted no usable
+output once accumulated context hit groq's ~8k TPM ceiling. Consistent
+with every prior seq-groq run (persistent-s2 0/19, sum4096 7/22,
+noctx 7/19): **persistent sessions are infeasible on groq regardless of
+condition**. Isolated groq arm (18/19, hev-groq-170353) remains the only
+valid groq measurement. Seq-mode conclusions must come from the local
+arm (no TPM limit) — still pending; expect multi-hour runtime.
