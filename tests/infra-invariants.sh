@@ -58,6 +58,18 @@ chk "watchdog checks server health + tg_3s before restarting" \
 chk "watchdog has a restart budget" \
     'grep -q "MAX_RESTARTS" seq-watchdog.sh'
 
+# Bug: /health returns 503 "Loading model" during the ~2min model load;
+# treating that as "down" restarted the server mid-load in a crash loop
+# (observed 2026-12-10, restart #10 while server was still loading).
+chk "watchdog distinguishes loading from down (no restart mid-load)" \
+    'grep -q "server_state" seq-watchdog.sh && grep -q "loading" seq-watchdog.sh && grep -q "last_restart" seq-watchdog.sh'
+
+# Bug: `llama-serve ensure` treated 503 "Loading model" as down and
+# stop+restarted mid-load — every seq cell boundary killed the load
+# (observed 2026-12-10 restart-per-cell loop).
+chk "llama-serve ensure does not restart a loading server" \
+    'grep -q "server_state" ~/.local/bin/llama-serve && grep -q "loading" ~/.local/bin/llama-serve'
+
 # Bug: seq-pause matched the `bash -c` wrapper instead of the real
 # `bash ./run-seq.sh` process (wrapper has run-seq.sh in cmdline too).
 chk "seq-pause targets real script process, not wrapper" \

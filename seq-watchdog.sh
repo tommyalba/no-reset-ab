@@ -33,7 +33,21 @@ EVAL_CTX="${EVAL_CTX:-4096}"
 EVAL_MEM="${EVAL_MEM:-4G}"
 
 restart_times=()
+# grace from watchdog start too: a server mid-load when the watchdog
+# launches must not be restarted (last_restart=0 would defeat the check)
+last_restart=$(date +%s)
 log() { echo "[watchdog $(date +%H:%M:%S)] $*"; }
+
+# server_state: ok | loading | down
+# "Loading model" (503 during model load, ~2min on this box) is a STARTING
+# server, not a dead one — restarting it mid-load causes a crash loop.
+server_state() {
+    local body
+    body=$(curl -s --max-time 3 http://127.0.0.1:8080/health 2>/dev/null) || { echo down; return; }
+    if echo "$body" | grep -q '"status":"ok"'; then echo ok
+    elif echo "$body" | grep -qi 'loading'; then echo loading
+    else echo down; fi
+}
 
 # newest mtime (epoch) anywhere under the workdir
 newest_mtime() {
@@ -62,6 +76,7 @@ restart_llama() {
         llama-serve ensure --port 8080 --mem "$EVAL_MEM" --ctx "$EVAL_CTX" -- \
         --jinja --chat-template-kwargs '{"enable_thinking":false}' \
         >/dev/null 2>&1 &
+    last_restart=$(date +%s)
     log "restart issued; aider will retry automatically"
 }
 
@@ -76,15 +91,23 @@ while true; do
     [ "$age_min" -lt "$STALL_MIN" ] && continue
 
     tg=$(latest_tg3s)
+    state=$(server_state)
     thrash=0
-    if ! curl -sf --max-time 3 http://127.0.0.1:8080/health >/dev/null 2>&1; then
-        thrash=1  # server down/unhealthy
+    if [ "$state" = "down" ]; then
+        thrash=1  # server down/unreachable
+    elif [ "$state" = "loading" ]; then
+        # post-restart load window: never restart a loading server
+        if [ $(( $(date +%s) - last_restart )) -lt 900 ]; then
+            log "server loading after recent restart — grace, waiting"
+            continue
+        fi
+        thrash=1  # loading >15min with no recent restart = genuinely stuck
     elif [ -n "$tg" ] && awk -v t="$tg" 'BEGIN{exit !(t+0 < 0.5)}'; then
         thrash=1  # generating but at thrash speed
     fi
 
     if [ "$thrash" -eq 0 ]; then
-        log "stale ${age_min}m but healthy (tg_3s=${tg:-idle}, server up) — long generation, waiting"
+        log "stale ${age_min}m but healthy (state=$state tg_3s=${tg:-idle}) — long generation, waiting"
         continue
     fi
 
@@ -92,9 +115,9 @@ while true; do
     cutoff=$(( $(date +%s) - WATCH_WINDOW_MIN * 60 ))
     restart_times=($(for t in "${restart_times[@]}"; do [ "$t" -gt "$cutoff" ] && echo "$t"; done))
     if [ "${#restart_times[@]}" -ge "$MAX_RESTARTS" ]; then
-        log "stall confirmed (age=${age_min}m tg_3s=${tg:-n/a} swap=${swap}MB) but restart budget exhausted — manual intervention needed"
+        log "stall confirmed (age=${age_min}m state=$state tg_3s=${tg:-n/a}) but restart budget exhausted — manual intervention needed"
         continue
     fi
-    log "STALL: workdir idle ${age_min}m, tg_3s=${tg:-n/a} — restarting llama-server"
+    log "STALL: workdir idle ${age_min}m, state=$state tg_3s=${tg:-n/a} — restarting llama-server"
     restart_llama
 done
