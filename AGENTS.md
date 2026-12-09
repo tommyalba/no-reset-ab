@@ -59,6 +59,10 @@ NOT a library — scripts + fixtures + JSONL results.
   ctx 4096 is the config that completed seq-local-sum4096 in 3.4h).
   `seq-watchdog.sh <seq-work-dir> [results.jsonl]` auto-restarts
   llama-server on confirmed stalls — run it alongside any long run.
+- `llama-serve ensure` MUST wait for an in-progress load before exiting
+  0 — returning early let aider start against a not-ready server and
+  fast-fail cells were recorded as `pass:0` (t02–t10 contaminated,
+  2026-12-10; rerun queued via `seq-queue-rerun.sh`).
 - Pause/resume: `seq-pause.sh` (kills run+aider+watchdog+llama-server,
   frees ~4GB, records state to `results/seq-active.env`) then
   `seq-resume.sh` (restores same ctx/mem, `--resume`s completed cells,

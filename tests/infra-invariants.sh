@@ -70,6 +70,13 @@ chk "watchdog distinguishes loading from down (no restart mid-load)" \
 chk "llama-serve ensure does not restart a loading server" \
     'grep -q "server_state" ~/.local/bin/llama-serve && grep -q "loading" ~/.local/bin/llama-serve'
 
+# Bug: `llama-serve ensure` exited 0 while state=loading; local-aider
+# proceeded to aider against a not-ready server -> fast-fail cells
+# recorded as pass=0 (t02-t10 contaminated, 2026-12-10). ensure must
+# WAIT for ready, not return early.
+chk "llama-serve ensure waits for in-progress load instead of early exit" \
+    'grep -q "WAIT_ONLY" ~/.local/bin/llama-serve && ! grep -q "loading) echo.*exit 0" ~/.local/bin/llama-serve'
+
 # Bug: seq-pause matched the `bash -c` wrapper instead of the real
 # `bash ./run-seq.sh` process (wrapper has run-seq.sh in cmdline too).
 chk "seq-pause targets real script process, not wrapper" \
