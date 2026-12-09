@@ -47,4 +47,20 @@ NOT a library — scripts + fixtures + JSONL results.
   `history`, `task_index`, `hist_cap`, `order_seed` (v1 records lack these).
 - `position` = slot in executed sequence; `task_index` = sorted fixture
   index. With `--order-seed`, position≠task_index by design.
+- Every bug fix ships with a regression test in the same change; if the
+  bug is an invariant violation (IDs, ordering, determinism), prefer a
+  seeded generative property test over a single example. For harness/infra
+  bugs, add a check to `tests/infra-invariants.sh` — it encodes every
+  hard-won runner contract as an executable assertion (16 checks). Monitoring-only
+  fixes (watchdogs, stall detection) count too — see `seq-watchdog.sh`,
+  which exists because a 4h silent stall was only observed, never acted on.
+- Local seq/local runs on this box: export `LOCAL_AGENT_CTX=4096
+  LOCAL_AGENT_MEM=4G` before starting (the 8192/5G defaults swap-thrash;
+  ctx 4096 is the config that completed seq-local-sum4096 in 3.4h).
+  `seq-watchdog.sh <seq-work-dir> [results.jsonl]` auto-restarts
+  llama-server on confirmed stalls — run it alongside any long run.
+- Pause/resume: `seq-pause.sh` (kills run+aider+watchdog+llama-server,
+  frees ~4GB, records state to `results/seq-active.env`) then
+  `seq-resume.sh` (restores same ctx/mem, `--resume`s completed cells,
+  keeps chat-history). Safe mid-cell — the in-flight cell just reruns.
 - Commits are local-only; the user pushes to GitHub after review.
