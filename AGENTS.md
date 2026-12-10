@@ -67,4 +67,9 @@ NOT a library — scripts + fixtures + JSONL results.
   frees ~4GB, records state to `results/seq-active.env`) then
   `seq-resume.sh` (restores same ctx/mem, `--resume`s completed cells,
   keeps chat-history). Safe mid-cell — the in-flight cell just reruns.
+- Rerun policy: rerun ONLY for infrastructure contamination (cells that
+  never got a real attempt — fast-fail, server-down). Never rerun
+  `pass:0`/`api_error` results from real attempts; they are the
+  measurement. Max one clean rerun per contamination event — a second
+  identical failure signature means fix the root cause, not rerun.
 - Commits are local-only; the user pushes to GitHub after review.
