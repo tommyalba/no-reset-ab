@@ -180,6 +180,13 @@ chk "run-seq.sh touches .seq-done on completion" \
 chk "run-seq.sh has per-cell health gate (local agent)" \
     'grep -q "HEALTH GATE" run-seq.sh && grep -q "HEALTH_GATE_S" run-seq.sh && grep -q "127.0.0.1:8080/health" run-seq.sh'
 
+# Bug (2026-12-11, WSL reboot): seq-active.env was only written by
+# seq-pause.sh — a directly-launched run that died left the watchdog's
+# auto-resume with a stale env and it refused to fire. run-seq.sh must
+# register every real run at startup.
+chk "run-seq.sh writes seq-active.env at launch (auto-resume coverage)" \
+    'grep -q "seq-active.env" run-seq.sh && grep -q "DONE_AT_PAUSE" run-seq.sh'
+
 echo "== watchdog hardening (2026-12-11) =="
 
 # Bug: restart budget was in-memory — a watchdog restart reset it

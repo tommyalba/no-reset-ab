@@ -108,6 +108,47 @@ echo "history: $HIST_FILE"
 # Watchdog exits when present; dead-runner auto-resume keys off its absence.
 [[ $DRY -eq 0 ]] && { mkdir -p "$HIST_DIR"; rm -f "$HIST_DIR/.seq-done"; }
 
+# Write seq-active.env at startup: seq-pause.sh only writes it on pause,
+# so a directly-launched run that dies (WSL reboot, OOM, kill) left the
+# watchdog's auto-resume with a stale/missing env and it refused to fire
+# (trajectory-2, 2026-12-11). Every real run now registers itself.
+if [[ $DRY -eq 0 ]]; then
+    # Effective ctx/mem: launch env wins, then running server cmdline,
+    # then the same defaults seq-pause uses (empty values would make
+    # seq-resume fall back to ITS defaults — possibly the wrong pair).
+    LLAMA_PID=$(pgrep -f 'llama-server.*--port 8080' | head -1)
+    SRV_CTX=""; SRV_MEM=""
+    if [[ -n "$LLAMA_PID" ]]; then
+        SRV_CTX=$(tr '\0' '\n' < "/proc/$LLAMA_PID/cmdline" 2>/dev/null | grep -A1 '^-c$' | tail -1)
+    fi
+    if [[ -z "${LOCAL_AGENT_MEM:-}" && -z "$SRV_MEM" ]]; then
+        bytes=$(systemctl --user show llama-serve-p8080 -p MemoryMax --value 2>/dev/null)
+        [[ -n "$bytes" && "$bytes" != "infinity" ]] && SRV_MEM="$((bytes/1024/1024/1024))G"
+    fi
+    EFF_CTX="${LOCAL_AGENT_CTX:-${SRV_CTX:-8192}}"
+    EFF_MEM="${LOCAL_AGENT_MEM:-${SRV_MEM:-5G}}"
+    EFF_MODEL="${LOCAL_AGENT_MODEL:-}"
+    DONE_SO_FAR=0; [[ -f "$OUT" ]] && DONE_SO_FAR=$(wc -l < "$OUT" 2>/dev/null || echo 0)
+    RESUME_COUNT=0
+    [[ -f "$ROOT/results/seq-active.env" ]] && \
+        RESUME_COUNT=$(grep '^RESUME_COUNT=' "$ROOT/results/seq-active.env" 2>/dev/null | tail -1 | cut -d= -f2)
+    cat > "$ROOT/results/seq-active.env" <<EOF
+# Written by run-seq.sh $(date -Is) at launch — consumed by seq-resume.sh / seq-watchdog auto-resume
+AGENT=$AGENT
+OUT=$OUT
+HIST_DIR=$HIST_DIR
+TASKS=$TASKS
+HIST_CAP=$HIST_CAP
+ORDER_SEED=$ORDER_SEED
+NOCTX=$NOCTX
+MODEL=$EFF_MODEL
+CTX=$EFF_CTX
+MEM=$EFF_MEM
+DONE_AT_PAUSE=$DONE_SO_FAR
+RESUME_COUNT=${RESUME_COUNT:-0}
+EOF
+fi
+
 # --resume skip-set: tasks with at least one VALID recorded attempt for
 # this agent+condition. Infra-invalid records (api_error, or the
 # no-attempt fast-fail signature) do NOT skip — they must be re-measured.
