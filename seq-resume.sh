@@ -100,4 +100,4 @@ nohup env EVAL_CTX="$CTX" EVAL_MEM="$MEM" \
     ./seq-watchdog.sh "$HIST_DIR" "$OUT" \
     > "$ROOT/results/seq-watchdog-$(basename "$HIST_DIR").log" 2>&1 &
 echo "seq-resume: watchdog pid $!"
-echo "seq-resume: resumed — $DONE_AT_PAUSE cells were already recorded (resume #${RESUME_COUNT:-?})"
+echo "seq-resume: resumed — ${DONE_AT_PAUSE:-?} cells were already recorded (resume #${RESUME_COUNT:-?})"
