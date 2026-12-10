@@ -107,6 +107,11 @@ chk "llama-serve has direct-launch fallback when user bus is absent" \
 chk "llama-serve stop waits for direct pid death (SIGKILL escalation)" \
     'grep -q "kill -9" ~/.local/bin/llama-serve'
 
+# Bug (2026-12-11): direct mode had NO memory cap at all (systemd
+# MemoryMax unavailable without user bus) — RSS guard must enforce MEM.
+chk "llama-serve direct mode enforces MEM via RSS guard" \
+    'grep -q "rss_guard" ~/.local/bin/llama-serve && grep -q "mem_to_kb" ~/.local/bin/llama-serve'
+
 echo "== pause/resume arm fidelity (audit 2026-12-11) =="
 
 # Bug: pause dropped --hist-cap/--order-seed/--no-context/--tasks; resume
