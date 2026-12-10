@@ -43,7 +43,7 @@ NOT a library — scripts + fixtures + JSONL results.
 ## Conventions
 
 - One JSONL record per cell; append-only. Schema v2 fields:
-  `tokens`, `api_error`, `error_kind` (rate_limit|ctx_overflow|server|conn_or_badreq|none), `check_tail`, `harness`, `wake`, `repo`,
+  `tokens`, `api_error`, `error_kind` (rate_limit|ctx_overflow|server|conn_or_badreq|timeout|none), `infra_valid`, `model_attempted`, `check_tail`, `harness`, `wake`, `repo`,
   `history`, `task_index`, `hist_cap`, `order_seed` (v1 records lack these).
 - `position` = slot in executed sequence; `task_index` = sorted fixture
   index. With `--order-seed`, position≠task_index by design.
@@ -77,8 +77,12 @@ NOT a library — scripts + fixtures + JSONL results.
   `llama-serve status|stop|logs` work in both modes.
 - Fast-fail signature to watch for: `wall_s`≈0, `rc`=1, `tokens`="",
   `api_error`=false, `pass`=0 — a non-attempt, NOT a model failure.
-  Purge such records before resuming (they block --resume skips) and
-  count them as contamination, never as measurements.
+  `--resume` already re-measures infra-invalid cells (api_error or the
+  fast-fail signature); count them as contamination, never measurements.
+- Circuit breaker: run-seq aborts (exit 10) after FAILFAST_N=3
+  consecutive no-attempt cells; health gate aborts (exit 10) if :8080
+  isn't ready within HEALTH_GATE_S=900. Both leave the cell unrecorded —
+  `--resume` retries it. Watchdog auto-resumes dead runners.
 - Pause/resume: `seq-pause.sh` (kills run+aider+watchdog+llama-server,
   frees ~4GB, records state to `results/seq-active.env`) then
   `seq-resume.sh` (restores same ctx/mem, `--resume`s completed cells,

@@ -152,10 +152,54 @@ chk "harness-eval excludes infra-invalid cells from pass_valid" \
     'grep -q "invalid_reason" ~/.local/bin/harness-eval && grep -q "pass_valid" ~/.local/bin/harness-eval'
 
 # Circuit breaker: fast-fail contamination must abort the run, not be
-# recorded as pass=0 cells. run-ab.sh has it; run-seq.sh pending (deferred
-# until the active seq run finishes — bash reads scripts lazily).
+# recorded as pass=0 cells. Both runners have it (run-seq added
+# 2026-12-11 with schema v2.1 after the live run ended).
 chk "run-ab.sh has no-attempt circuit breaker" \
     'grep -q "FAILFAST_N" run-ab.sh && grep -q "consec_no_attempt" run-ab.sh'
+chk "run-seq.sh has no-attempt circuit breaker (exit 10)" \
+    'grep -q "FAILFAST_N" run-seq.sh && grep -q "consec_no_attempt" run-seq.sh && grep -q "exit 10" run-seq.sh'
+
+# Bug (2026-12-11): schema couldn't distinguish model-fail from infra-fail;
+# t09's watchdog casualty was indistinguishable from a real failure.
+chk "run-seq.sh emits schema v2.1 fields (error_kind/infra_valid/model_attempted)" \
+    'grep -q "error_kind" run-seq.sh && grep -q "infra_valid" run-seq.sh && grep -q "model_attempted" run-seq.sh'
+
+# Bug (2026-12-11, P1b): --resume skipped cells with infra-invalid records
+# (grep matched task+agent+condition only) — invalid cells could never be
+# re-measured. Skip-set must be validity-aware.
+chk "run-seq --resume skip-set is validity-aware (P1b)" \
+    'grep -q "SKIP_TASKS" run-seq.sh && grep -q "api_error" run-seq.sh && grep -q "fastfail" run-seq.sh'
+
+# Bug: .seq-done marker lets the watchdog exit on clean completion and
+# lets dead-runner detection distinguish finished vs crashed.
+chk "run-seq.sh touches .seq-done on completion" \
+    'grep -q "seq-done" run-seq.sh'
+
+# Bug: cells could start against a not-ready server — model load time
+# polluted wall_s and dead-server fast-fails produced api_error records.
+chk "run-seq.sh has per-cell health gate (local agent)" \
+    'grep -q "HEALTH GATE" run-seq.sh && grep -q "HEALTH_GATE_S" run-seq.sh && grep -q "127.0.0.1:8080/health" run-seq.sh'
+
+echo "== watchdog hardening (2026-12-11) =="
+
+# Bug: restart budget was in-memory — a watchdog restart reset it
+# (observed "restart #10" despite MAX_RESTARTS=3).
+chk "watchdog restart budget is persistent (survives watchdog restart)" \
+    'grep -q "RESTART_STATE" seq-watchdog.sh && grep -q "watchdog-restarts" seq-watchdog.sh && ! grep -q "restart_times+=" seq-watchdog.sh'
+
+# Bug: tg_3s read from stale llama log could false-negative a hard hang
+# (old burst's high value read as current health).
+chk "watchdog tg_3s requires a fresh llama log" \
+    'grep -q "find.*-mmin" seq-watchdog.sh && grep -q "latest_tg3s" seq-watchdog.sh'
+
+# Bug: empty tg_3s + stale workdir was treated as healthy — a silent hang
+# with no generating process looked identical to idle health.
+chk "watchdog treats empty-tg + no-aider + stale as stall" \
+    'grep -q "aider_alive" seq-watchdog.sh && grep -q "no aider process" seq-watchdog.sh'
+
+# Bug: watchdog never noticed run-seq dying — it kept watching a corpse.
+chk "watchdog detects dead runner and auto-resumes" \
+    'grep -q "runner_alive" seq-watchdog.sh && grep -q "auto_resume" seq-watchdog.sh && grep -q "seq-resume.sh" seq-watchdog.sh'
 
 echo
 echo "== $pass passed, $fail failed =="

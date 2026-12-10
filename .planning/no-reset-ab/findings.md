@@ -439,35 +439,42 @@ Three read-only audits landed: `seq-audit.md`, `watchdog-audit.md`,
   arm-fidelity, dry-run purity, scoped-kill, direct-mode, circuit-breaker,
   and scoring-validity contracts. All passing.
 
-### Deferred until the active seq run finishes (bash lazy-read rule)
+### Deferred items — ALL SHIPPED 2026-12-11 (post-run edit freeze lifted)
 
-- **run-seq.sh**: same circuit breaker + error_kind field (schema drift
-  vs run-ab) + infra_valid/model_attempted schema v2.1 fields +
-  resume contamination awareness.
-- **seq-watchdog.sh**: tg_3s recency bound (stale-high rate = false
-  negative on hard hangs; stale-low = false positive during ~1h
-  prefill), empty-tg must not equal healthy, restart budget persisted
-  to disk (in-memory reset produced logged "restart #10" vs budget 3),
-  dead-runner detection, port-free wait semantics, RESULTS consumption.
+- **run-seq.sh**: circuit breaker (FAILFAST_N=3 consecutive no-attempt
+  cells → exit 10), error_kind classification (same taxonomy as
+  run-ab.sh), schema v2.1 fields `infra_valid`/`model_attempted`,
+  validity-aware --resume skip-set (P1b fixed — infra-invalid cells are
+  re-measured, sparse records with missing wall_s treated as non-attempt),
+  per-cell health gate (HEALTH_GATE_S=900, aborts without recording),
+  .seq-done completion marker.
+- **seq-watchdog.sh**: tg_3s recency bound (fresh log required, 120s),
+  empty-tg + no-aider + stale = stall (was false-negative healthy),
+  restart budget persisted to `<results>.watchdog-restarts` (survives
+  watchdog restart — in-memory reset produced "restart #10" vs budget 3),
+  dead-runner detection + auto-resume via seq-resume.sh (seq-active.env
+  OUT/HIST must match this run; RESUME_COOLDOWN_S=600), exits on
+  .seq-done. Port-free wait was already present (24×5s poll).
+- RESULTS consumption: not implemented — watchdog still doesn't parse
+  results.jsonl; dead-runner + .seq-done cover the practical cases.
+  Revisit only if a failure mode needs result-aware decisions.
 
-### Known accepted gaps (documented, not fixed)
+### Still open (accepted / low priority)
 
-- `llama-serve ensure` still doesn't verify an already-healthy server's
-  ctx/model matches the request (audit 5.1, H) — callers must check;
-  seq-resume does. Candidate: `ensure --strict` flag later.
 - ensure 300s load cap < watchdog's 15min grace (audit 5.2) — a >5min
-  load still exits 1 and can fast-fail cells; raise cap or make it
-  env-driven in the deferred watchdog/llama-serve pass.
+  load still exits 1; raise cap or make it env-driven.
 - Persistent-history integrity is NOT preserved across mid-run aborts
   (partial turns stay in chat-history.md) — accepted by design.
 - OUT/history auto-selection on --resume can bind mismatched pairs —
-  always pass explicit --out/--history-dir (seq-resume now does).
+  always pass explicit --out/--history-dir (seq-resume now does;
+  watchdog auto-resume verifies the env matches before launching).
 
 ## 2026-12-11 — generative property suite (tests/property_invariants.py)
 
 Every fixed bug class now has either a static check (infra-invariants.sh,
-31 checks) or a seeded generative property test. Suite: 6 property groups,
-XFAIL bucket for deferred fixes. First run caught two real issues:
+41 checks) or a seeded generative property test. Suite: 7 property groups,
+0 xfail (P1b promoted to hard check after the v2.1 fix). First run caught
+two real issues:
 
 - **P3 finding — duplicated cell prefix**: `results/seq-groq-sum4096-s1.jsonl`
   contains t01–t03 twice (restart without --resume appended a second
@@ -476,10 +483,8 @@ XFAIL bucket for deferred fixes. First run caught two real issues:
   (agent,condition,task) keep-first (same semantics as --resume) and
   reports `dupes` in its record. Test freezes the contamination
   signature — any growth fails P3.
-- **P1b XFAIL — resume skips infra-invalid cells**: `--resume` grep
-  matches task+agent+condition only, so cells recorded as
-  api_error/no-attempt-fastfail are skipped forever — they can never be
-  re-measured by resume alone (operational workaround: purge lines first,
-  as done for the bus-bug fast-fails). Desired predicate needs
-  error_kind/schema v2.1 → deferred with the run-seq.sh edit freeze.
-  Property test asserts the desired contract; goes green when fixed.
+- **P1b — resume skips infra-invalid cells**: FIXED 2026-12-11 with
+  schema v2.1 — the skip-set is now computed by a validity-aware Python
+  predicate (api_error or no-attempt-fastfail → re-measured; sparse
+  records missing wall_s also treated as non-attempt). Promoted from
+  XFAIL to a hard property check; 30 generative trials pass.

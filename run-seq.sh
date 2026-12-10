@@ -30,6 +30,12 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 TASKS_DIR="$ROOT/fixtures/tasks"
 AGENT="" TASKS="all" OUT="" DRY=0 RESUME=0 HIST_DIR="" HIST_CAP="" ORDER_SEED="" NOCTX=0
 SEQ_ROOT="$ROOT/results/seq-work"
+# Circuit breaker (same strict predicate as run-ab.sh): abort after
+# FAILFAST_N consecutive no-attempt cells — pass==0 AND empty tokens AND
+# api_error==false AND wall<=FAILFAST_WALL_S. Executed cells only.
+consec_no_attempt=0
+FAILFAST_N="${FAILFAST_N:-3}"
+FAILFAST_WALL_S="${FAILFAST_WALL_S:-120}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -98,7 +104,43 @@ HIST_FILE="$HIST_DIR/chat-history.md"
 # fixtures/tasks/*/ and must not rm -rf each other's work dirs or logs.
 RUN_ID=$(basename "$HIST_DIR")
 echo "history: $HIST_FILE"
-[[ $DRY -eq 0 ]] && mkdir -p "$HIST_DIR"
+# Completion marker for seq-watchdog: cleared at run start, touched at end.
+# Watchdog exits when present; dead-runner auto-resume keys off its absence.
+[[ $DRY -eq 0 ]] && { mkdir -p "$HIST_DIR"; rm -f "$HIST_DIR/.seq-done"; }
+
+# --resume skip-set: tasks with at least one VALID recorded attempt for
+# this agent+condition. Infra-invalid records (api_error, or the
+# no-attempt fast-fail signature) do NOT skip — they must be re-measured.
+# This is the P1b fix (2026-12-11): previously the grep matched
+# task+agent+condition only, so invalid cells were skipped forever.
+SKIP_TASKS=""
+if [[ $RESUME -eq 1 && -f "$OUT" ]]; then
+    SKIP_TASKS=$(AGENT="$AGENT" OUT="$OUT" python3 - <<'PY'
+import json, os
+valid = set()
+for line in open(os.environ["OUT"]):
+    try:
+        r = json.loads(line)
+    except Exception:
+        continue
+    if r.get("agent") != os.environ["AGENT"] or r.get("condition") != "persistent":
+        continue
+    t = r.get("task")
+    if not t:
+        continue
+    apierr = bool(r.get("api_error"))
+    toks = r.get("tokens") or ""
+    wall = r.get("wall_s")
+    # wall missing on a pass=0/no-token record = hand-written or truncated
+    # record; treat as non-attempt (re-measure) rather than valid.
+    fastfail = (r.get("pass") == 0 and not toks and not apierr
+                and (wall is None or wall <= 120))
+    if not (apierr or fastfail):
+        valid.add(t)
+print(" ".join(sorted(valid)))
+PY
+)
+fi
 
 while IFS= read -r t; do
     [[ -n "$t" ]] || continue
@@ -120,10 +162,8 @@ while IFS= read -r t; do
         < <(cd "$tdir/input" && find . -type f ! -path './__pycache__/*' ! -name '*.pyc' | sort)
     ((${#local_files[@]})) || { echo "skip $t: empty input/" >&2; continue; }
 
-    # --resume: skip cells already recorded in OUT (fixed-string, same line).
-    if [[ $RESUME -eq 1 && -f "$OUT" ]] && \
-       grep -F "\"task\": \"$t\"" "$OUT" | grep -F "\"agent\": \"$AGENT\"" \
-           | grep -qF "\"condition\": \"persistent\""; then
+    # --resume: skip only cells with a VALID recorded attempt.
+    if [[ -n "$SKIP_TASKS" && " $SKIP_TASKS " == *" $t "* ]]; then
         echo "[resume] skip $AGENT/persistent/$t pos=$POS (already in $OUT)"
         continue
     fi
@@ -132,6 +172,22 @@ while IFS= read -r t; do
     if [[ $DRY -eq 1 ]]; then
         echo "[dry] $AGENT/persistent/$t pos=$POS hist=$HIST_FILE files=${local_files[*]}"
         continue
+    fi
+
+    # Per-cell health gate (local only): never start aider against a
+    # not-ready server — load time would pollute wall_s and a dead server
+    # would produce api_error cells. The watchdog restarts a dead server
+    # during the wait; on timeout abort WITHOUT recording (exit 10, same
+    # as the circuit breaker) so --resume retries this cell cleanly.
+    if [[ "$AGENT" == "local" ]]; then
+        gate_waited=0
+        until curl -sf --max-time 3 http://127.0.0.1:8080/health >/dev/null 2>&1; do
+            sleep 10; gate_waited=$((gate_waited+10))
+            if [[ $gate_waited -ge ${HEALTH_GATE_S:-900} ]]; then
+                echo "HEALTH GATE: :8080 not ready after ${HEALTH_GATE_S:-900}s — aborting before $t (resume retries)" >&2
+                exit 10
+            fi
+        done
     fi
 
     rm -rf "$work"; mkdir -p "$work"
@@ -166,17 +222,31 @@ while IFS= read -r t; do
     [[ $crc -eq 0 ]] && pass=1 || pass=0
     # "Tokens:" trailer: sent may be '<1k' or '6.5k', received is a raw count.
     tok=$(grep -oE "Tokens: [0-9.]+k? sent, [0-9.]+k? received" "$log" | tail -1 | sed 's/Tokens: //')
+    wall_s=$((end-start))
     # api_error only when the run errored AND never completed a request —
-    # transient RateLimitError retries that succeed still print "Tokens:".
-    if grep -qiE "RateLimitError|BadRequestError|Request too large|InternalServerError|APIConnectionError" "$log" \
-       && ! grep -qE "Tokens: .* received" "$log"; then apierr=true; else apierr=false; fi
+    # transient retries that succeed still print "Tokens:". error_kind
+    # splits the conflated bucket (same taxonomy as run-ab.sh).
+    apierr=false; errkind=none
+    if grep -qiE "RateLimitError|BadRequestError|Request too large|InternalServerError|APIConnectionError|APITimeoutError|Connection refused|ServiceUnavailable|Service Unavailable" "$log" \
+       && ! grep -qE "Tokens: .* received" "$log"; then
+        apierr=true
+        if   grep -qiE "RateLimitError" "$log"; then errkind=rate_limit
+        elif grep -qiE "Request too large" "$log"; then errkind=ctx_overflow
+        elif grep -qiE "InternalServerError|ServiceUnavailable|Service Unavailable" "$log"; then errkind=server
+        elif grep -qiE "APITimeoutError" "$log"; then errkind=timeout
+        else errkind=conn_or_badreq; fi
+    fi
 
-    TS="$(date -Is)" RC=$rc PASS=$pass WALL=$((end-start)) TOK="$tok" APIERR="$apierr" \
+    TS="$(date -Is)" RC=$rc PASS=$pass WALL=$wall_s TOK="$tok" APIERR="$apierr" ERRKIND="$errkind" \
     CHECK="$check_tail" AGENT="$AGENT" TASK="$t" POS=$POS TASK_INDEX=$TASK_INDEX \
     HIST_CAP="$HIST_CAP" ORDER_SEED="$ORDER_SEED" OUT="$OUT" \
     HARNESS="$HARNESS" WAKE="$WAKE" REPO="$REPO" HIST_DIR="$HIST_DIR" \
     python3 - <<'PY'
 import json, os
+apierr = os.environ["APIERR"] == "true"
+toks = os.environ["TOK"]
+wall = int(os.environ["WALL"])
+fastfail = int(os.environ["PASS"]) == 0 and not toks and wall <= 120 and not apierr
 rec = {"ts": os.environ["TS"], "agent": os.environ["AGENT"],
        "condition": "persistent", "task": os.environ["TASK"],
        "position": int(os.environ["POS"]),
@@ -184,13 +254,28 @@ rec = {"ts": os.environ["TS"], "agent": os.environ["AGENT"],
        "hist_cap": os.environ["HIST_CAP"] or None,
        "order_seed": os.environ["ORDER_SEED"] or None,
        "rc": int(os.environ["RC"]), "pass": int(os.environ["PASS"]),
-       "wall_s": int(os.environ["WALL"]),
-       "tokens": os.environ["TOK"], "api_error": os.environ["APIERR"] == "true",
+       "wall_s": wall,
+       "tokens": toks, "api_error": apierr,
+       "error_kind": os.environ.get("ERRKIND", "none"),
+       "infra_valid": not (apierr or fastfail),
+       "model_attempted": not fastfail,
        "check_tail": os.environ["CHECK"],
        "harness": os.environ["HARNESS"], "wake": os.environ["WAKE"],
        "repo": os.environ["REPO"], "history": os.environ["HIST_DIR"]}
 open(os.environ["OUT"], "a").write(json.dumps(rec) + "\n")
 print(json.dumps(rec))
 PY
+
+    # Circuit breaker: abort after FAILFAST_N consecutive no-attempt cells.
+    if [[ "$pass" -eq 0 && "$apierr" == "false" && -z "$tok" && "$wall_s" -le "$FAILFAST_WALL_S" ]]; then
+        consec_no_attempt=$((consec_no_attempt+1))
+    else
+        consec_no_attempt=0
+    fi
+    if [[ "$consec_no_attempt" -ge "$FAILFAST_N" ]]; then
+        echo "CIRCUIT BREAKER: $consec_no_attempt consecutive no-attempt cells (last=$t wall=${wall_s}s tok=empty api_error=false pass=0)" >&2
+        exit 10
+    fi
 done <<< "$TASK_LIST"
 echo "done -> $OUT (history: $HIST_FILE)"
+touch "$HIST_DIR/.seq-done"

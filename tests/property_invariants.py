@@ -120,6 +120,11 @@ def trial_resume_skip(k):
                 lines.append({"task": t, "agent": "local",
                               "condition": "persistent", "position": 3,
                               "pass": 0, "api_error": True})
+            elif r < 0.73:                     # infra-invalid: no wall_s at all
+                invalid.add(t)                # (truncated record, pass=0)
+                lines.append({"task": t, "agent": "local",
+                              "condition": "persistent", "pass": 0,
+                              "api_error": False, "tokens": ""})
         # a malformed line must not break resume (grep-based, tolerant)
         lines.append("{not json")
         with open(out, "w") as f:
@@ -139,10 +144,10 @@ def trial_resume_skip(k):
             m = re.search(r"\[dry\] \S+/(t\S+) pos=(\d+)", line)
             if m:
                 executed.add(m.group(1)); poss.append(int(m.group(2)))
-        # P1a contract: skip == valid ∪ invalid (current grep semantics —
-        # it cannot distinguish attempt quality); noise must never skip;
+        # P1a contract (schema v2.1): skip == VALID recorded attempts only.
+        # Infra-invalid cells must be re-executed (P1b), noise never skips,
         # every task accounted for exactly once.
-        expected_skip = valid | invalid
+        expected_skip = valid
         err = None
         if skipped != expected_skip:
             err = (f"trial {k}: skip mismatch — extra={sorted(skipped-expected_skip)} "
@@ -166,16 +171,16 @@ def p1():
         bad("P1a resume-skip exactness", "; ".join(errs[:3]))
     else:
         ok("P1a resume-skip exactness", f"{TRIALS} generative trials")
-    # P1b (tracked bug): resume must NOT skip infra-invalid cells —
-    # they never produced a measurement and the rerun policy requires
-    # rerunning them. Fix deferred: needs error_kind-aware predicate,
-    # ships with schema v2.1 after the live run ends (run-*.sh freeze).
+    # P1b (fixed 2026-12-11, schema v2.1): resume must NOT skip
+    # infra-invalid cells — they never produced a measurement and the
+    # rerun policy requires rerunning them. Hard check now.
     if inv_skipped:
-        xfail("P1b resume skips infra-invalid cells",
-              f"{len(inv_skipped)} invalid cells would be skipped: "
-              f"{sorted(inv_skipped)[:4]}")
+        bad("P1b resume skips infra-invalid cells",
+            f"{len(inv_skipped)} invalid cells would be skipped: "
+            f"{sorted(inv_skipped)[:4]}")
     else:
-        xpass("P1b resume skips infra-invalid cells")
+        ok("P1b resume skips infra-invalid cells",
+           f"{TRIALS} generative trials, 0 invalid skipped")
 
 # ---------- P2: order-seed determinism ------------------------------------
 def p2():
