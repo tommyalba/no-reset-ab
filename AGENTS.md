@@ -63,6 +63,15 @@ NOT a library — scripts + fixtures + JSONL results.
   0 — returning early let aider start against a not-ready server and
   fast-fail cells were recorded as `pass:0` (t02–t10 contaminated,
   2026-12-10; rerun queued via `seq-queue-rerun.sh`).
+- Headless sessions have NO user systemd bus: `llama-serve` falls back
+  to direct launch (pid/log files under
+  `~/.local/share/local-agent/llama-serve/`) — the MemoryMax cgroup cap
+  is NOT applied in that mode, so don't run models that don't fit RAM.
+  `llama-serve status|stop|logs` work in both modes.
+- Fast-fail signature to watch for: `wall_s`≈0, `rc`=1, `tokens`="",
+  `api_error`=false, `pass`=0 — a non-attempt, NOT a model failure.
+  Purge such records before resuming (they block --resume skips) and
+  count them as contamination, never as measurements.
 - Pause/resume: `seq-pause.sh` (kills run+aider+watchdog+llama-server,
   frees ~4GB, records state to `results/seq-active.env`) then
   `seq-resume.sh` (restores same ctx/mem, `--resume`s completed cells,

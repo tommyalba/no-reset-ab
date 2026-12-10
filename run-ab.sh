@@ -18,6 +18,13 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 TASKS_DIR="$ROOT/fixtures/tasks"
 AGENT="" CONDITION="" TASKS="all" OUT="" DRY=0 RESUME=0
+# Circuit breaker (seq-audit §3): abort after FAILFAST_N consecutive
+# EXECUTED cells that never got a real model attempt. Strict predicate —
+# pass==0 AND empty tokens AND api_error==false AND wall<=FAILFAST_WALL_S —
+# so genuine fast failures and classified API errors never trip it.
+consec_no_attempt=0
+FAILFAST_N="${FAILFAST_N:-3}"
+FAILFAST_WALL_S="${FAILFAST_WALL_S:-120}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -32,7 +39,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$AGENT" == "local" || "$AGENT" == "groq" ]] || { echo "--agent must be local|groq" >&2; exit 2; }
 [[ "$CONDITION" == "minimal" || "$CONDITION" == "wake" || "$CONDITION" == "full" || "$CONDITION" == "prod" ]] \
-    || { echo "--condition must be minimal|wake|full" >&2; exit 2; }
+    || { echo "--condition must be minimal|wake|full|prod" >&2; exit 2; }
 [[ "$AGENT" == "local" ]] && WRAP=local-aider || WRAP="cloud-aider --provider groq"
 
 if [[ -z "$OUT" ]]; then
@@ -103,7 +110,7 @@ run_cell() {
     git -C "$work" config user.email ab@local && git -C "$work" config user.name ab
 
     local prompt; prompt=$(cat "$prompt_file")
-    local start end rc pass log tok apierr check_tail crc check_out
+    local start end rc pass log tok apierr check_tail crc check_out wall_s
     start=$(date +%s)
 
     log="$tdir/agent-${AGENT}-${CONDITION}-$RUN_ID.log"
@@ -123,6 +130,7 @@ run_cell() {
       fi )
     rc=$?
     end=$(date +%s)
+    wall_s=$((end-start))
 
     check_out=$(python3 "$check" "$work" 2>&1); crc=$?
     check_tail=$(printf '%s\n' "$check_out" | tail -3 | tr '\n' ' ' | cut -c1-200)
@@ -134,16 +142,17 @@ run_cell() {
     # error_kind splits the conflated bucket: rate_limit (quota/TPM),
     # ctx_overflow (request too large), server, conn_or_badreq.
     apierr=false; errkind=none
-    if grep -qiE "RateLimitError|BadRequestError|Request too large|InternalServerError|APIConnectionError" "$log" \
+    if grep -qiE "RateLimitError|BadRequestError|Request too large|InternalServerError|APIConnectionError|APITimeoutError|Connection refused|ServiceUnavailable|Service Unavailable" "$log" \
        && ! grep -qE "Tokens: .* received" "$log"; then
         apierr=true
         if   grep -qiE "RateLimitError" "$log"; then errkind=rate_limit
         elif grep -qiE "Request too large" "$log"; then errkind=ctx_overflow
-        elif grep -qiE "InternalServerError" "$log"; then errkind=server
+        elif grep -qiE "InternalServerError|ServiceUnavailable|Service Unavailable" "$log"; then errkind=server
+        elif grep -qiE "APITimeoutError" "$log"; then errkind=timeout
         else errkind=conn_or_badreq; fi
     fi
 
-    TS="$(date -Is)" RC=$rc PASS=$pass WALL=$((end-start)) TOK="$tok" APIERR="$apierr" ERRKIND="$errkind" \
+    TS="$(date -Is)" RC=$rc PASS=$pass WALL=$wall_s TOK="$tok" APIERR="$apierr" ERRKIND="$errkind" \
     CHECK="$check_tail" AGENT="$AGENT" COND="$CONDITION" TASK="$task" OUT="$OUT" \
     HARNESS="$HARNESS" WAKE="$WAKE" REPO="$REPO" \
     python3 - <<'PY'
@@ -160,6 +169,17 @@ rec = {"ts": os.environ["TS"], "agent": os.environ["AGENT"],
 open(os.environ["OUT"], "a").write(json.dumps(rec) + "\n")
 print(json.dumps(rec))
 PY
+
+    # Circuit breaker check (executed cells only — resume skips return early).
+    if [[ "$pass" -eq 0 && "$apierr" == "false" && -z "$tok" && "$wall_s" -le "$FAILFAST_WALL_S" ]]; then
+        consec_no_attempt=$((consec_no_attempt+1))
+    else
+        consec_no_attempt=0
+    fi
+    if [[ "$consec_no_attempt" -ge "$FAILFAST_N" ]]; then
+        echo "CIRCUIT BREAKER: $consec_no_attempt consecutive no-attempt cells (last=$task wall=${wall_s}s tok=empty api_error=false pass=0)" >&2
+        exit 10
+    fi
 }
 
 while IFS= read -r t; do

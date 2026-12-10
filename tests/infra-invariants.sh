@@ -96,6 +96,62 @@ chk "local-aider exports AIDER_TIMEOUT default" \
 chk "llama-serve wraps server in MemoryMax cgroup" \
     'grep -q "MemoryMax" ~/.local/bin/llama-serve'
 
+# Bug (2026-12-11): user systemd bus absent in headless WSL -> llama-serve
+# could not start the server at all; every cell fast-failed. Direct-launch
+# pidfile fallback must exist.
+chk "llama-serve has direct-launch fallback when user bus is absent" \
+    'grep -q "USER_SYSTEMD" ~/.local/bin/llama-serve && grep -q "PIDFILE" ~/.local/bin/llama-serve'
+
+# Bug (2026-12-11): `llama-serve stop` returned while the server was still
+# alive (SIGTERM deferred mid-request) — callers raced a live server.
+chk "llama-serve stop waits for direct pid death (SIGKILL escalation)" \
+    'grep -q "kill -9" ~/.local/bin/llama-serve'
+
+echo "== pause/resume arm fidelity (audit 2026-12-11) =="
+
+# Bug: pause dropped --hist-cap/--order-seed/--no-context/--tasks; resume
+# rebuilt the command without them, silently changing the experiment.
+chk "seq-pause records arm flags (HIST_CAP/ORDER_SEED/NOCTX/TASKS)" \
+    'grep -q "HIST_CAP=" seq-pause.sh && grep -q "ORDER_SEED=" seq-pause.sh && grep -q "NOCTX=" seq-pause.sh && grep -q "TASKS=" seq-pause.sh'
+chk "seq-resume re-passes arm flags" \
+    'grep -q -- "--hist-cap" seq-resume.sh && grep -q -- "--order-seed" seq-resume.sh && grep -q -- "--no-context" seq-resume.sh'
+
+# Bug: resume treated 503 loading as down (curl -sf) and restarted mid-load.
+chk "seq-resume uses tri-state server probe, not curl -sf" \
+    'grep -q "server_state" seq-resume.sh && ! grep -q "curl -sf.*health" seq-resume.sh'
+
+# Bug: resume could launch a duplicate run-seq on the same OUT.
+chk "seq-resume refuses duplicate run for same OUT" \
+    'grep -q "refusing duplicate" seq-resume.sh'
+
+# Bug: seq-pause killed ALL run-seq/aider/watchdog processes globally.
+chk "seq-pause kills are scoped to this run's OUT/history" \
+    '! grep -qF "pkill -f '"'"'bin/aider'"'"'" seq-pause.sh && ! grep -qF "pkill -f \"run-seq\\.sh\"" seq-pause.sh'
+chk "seq-pause watchdog kill is scoped to this run's history dir" \
+    'grep -qF "seq-watchdog\.sh.*\$HIST_BASE" seq-pause.sh'
+
+# Bug: seq-resume --dry-run stopped/restarted the live server for real.
+chk "seq-resume --dry-run never calls llama-serve stop/ensure" \
+    'awk "/DRY\" -eq 1/{d=NR} /llama-serve (stop|ensure)/{if(d&&NR>d)c++} END{exit !(d>0)}" seq-resume.sh'
+
+echo "== rerun policy + scoring (eval-audit 2026-11) =="
+
+# Bug: MODE=filtered rerun deleted api_error measurement rows and reused
+# contaminated history — violates the rerun policy in AGENTS.md.
+chk "seq-queue-rerun has no filtered mode / no api_error deletion" \
+    '! grep -v "^[[:space:]]*#" seq-queue-rerun.sh | grep -q "api_error\|MODE=filtered\|MODE:-filtered"'
+
+# Bug: harness-eval scored infra-contaminated cells as model failures
+# (2026-12-10 contaminated run would score 9/19 instead of excluding them).
+chk "harness-eval excludes infra-invalid cells from pass_valid" \
+    'grep -q "invalid_reason" ~/.local/bin/harness-eval && grep -q "pass_valid" ~/.local/bin/harness-eval'
+
+# Circuit breaker: fast-fail contamination must abort the run, not be
+# recorded as pass=0 cells. run-ab.sh has it; run-seq.sh pending (deferred
+# until the active seq run finishes — bash reads scripts lazily).
+chk "run-ab.sh has no-attempt circuit breaker" \
+    'grep -q "FAILFAST_N" run-ab.sh && grep -q "consec_no_attempt" run-ab.sh'
+
 echo
 echo "== $pass passed, $fail failed =="
 [ "$fail" -eq 0 ]

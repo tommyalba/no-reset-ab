@@ -394,3 +394,71 @@ noctx 7/19): **persistent sessions are infeasible on groq regardless of
 condition**. Isolated groq arm (18/19, hev-groq-170353) remains the only
 valid groq measurement. Seq-mode conclusions must come from the local
 arm (no TPM limit) — still pending; expect multi-hour runtime.
+
+## 2026-12-11 — delegated audits (seq/watchdog/eval) + response
+
+Three read-only audits landed: `seq-audit.md`, `watchdog-audit.md`,
+`eval-audit.md` (repo root). Synthesis → action:
+
+### Implemented now (scripts not in-flight)
+
+- **llama-serve direct-launch fallback** (`~/.local/bin/llama-serve`):
+  user systemd bus is absent in headless WSL sessions (`systemd --user`
+  cannot start without a PAM session — cgroup delegation fails). Without
+  this, `llama-serve ensure` could not start the server at all and every
+  cell fast-failed (observed live: t14–t19 recorded wall_s=0 pass=0 —
+  purged as non-attempts). Fallback launches llama-server via nohup,
+  tracks pid/log under `~/.local/share/local-agent/llama-serve/`;
+  status/stop/logs all work. LIMITATION: no MemoryMax cgroup cap in
+  direct mode — the phi4 OOM guard is degraded; don't run models that
+  don't fit RAM. `stop` now waits for pid death (SIGTERM is deferred
+  mid-request) with SIGKILL escalation.
+- **seq-resume.sh rewritten**: tri-state ok|loading|down probe (the old
+  `curl -sf` treated 503 loading as down — same crash-loop bug class
+  ensure fixed), dup-run guard per OUT, arm flags round-trip
+  (--tasks/--hist-cap/--order-seed/--no-context), ctx verified against
+  running server cmdline, `--dry-run` is now read-only (it previously
+  stopped the live server for real — caught and fixed same day).
+- **seq-pause.sh rewritten**: records arm flags + LOCAL_AGENT_* env from
+  the run's own /proc environ (authoritative vs the old 8192/5G
+  fallback that mismatched the live 12288/6G server), kills scoped to
+  this run's OUT/history instead of global pkills.
+- **seq-queue-rerun.sh**: MODE=filtered removed — it deleted api_error
+  measurement rows and reused contaminated history (policy violation).
+  Fresh-only; history-dir detection no longer binds the previous dir.
+- **run-ab.sh**: --condition error message now lists prod; api_error
+  patterns extended (APITimeoutError, Connection refused,
+  ServiceUnavailable → new error_kind=timeout); circuit breaker added
+  (FAILFAST_N=3 consecutive executed cells with pass==0, empty tokens,
+  api_error==false, wall<=120s → exit 10, per seq-audit §3 spec).
+- **harness-eval**: score now reports pass/total AND valid/pass_valid/
+  invalid+reasons — cells with api_error or the fast-fail signature
+  (pass=0, empty tokens, wall<=120s) no longer deflate the pass rate.
+  Verified on live data: 13-cell rerun → 12/13, pass_valid 12/12.
+- **tests/infra-invariants.sh**: 16→31 checks; new sections encode the
+  arm-fidelity, dry-run purity, scoped-kill, direct-mode, circuit-breaker,
+  and scoring-validity contracts. All passing.
+
+### Deferred until the active seq run finishes (bash lazy-read rule)
+
+- **run-seq.sh**: same circuit breaker + error_kind field (schema drift
+  vs run-ab) + infra_valid/model_attempted schema v2.1 fields +
+  resume contamination awareness.
+- **seq-watchdog.sh**: tg_3s recency bound (stale-high rate = false
+  negative on hard hangs; stale-low = false positive during ~1h
+  prefill), empty-tg must not equal healthy, restart budget persisted
+  to disk (in-memory reset produced logged "restart #10" vs budget 3),
+  dead-runner detection, port-free wait semantics, RESULTS consumption.
+
+### Known accepted gaps (documented, not fixed)
+
+- `llama-serve ensure` still doesn't verify an already-healthy server's
+  ctx/model matches the request (audit 5.1, H) — callers must check;
+  seq-resume does. Candidate: `ensure --strict` flag later.
+- ensure 300s load cap < watchdog's 15min grace (audit 5.2) — a >5min
+  load still exits 1 and can fast-fail cells; raise cap or make it
+  env-driven in the deferred watchdog/llama-serve pass.
+- Persistent-history integrity is NOT preserved across mid-run aborts
+  (partial turns stay in chat-history.md) — accepted by design.
+- OUT/history auto-selection on --resume can bind mismatched pairs —
+  always pass explicit --out/--history-dir (seq-resume now does).
