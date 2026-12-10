@@ -462,3 +462,24 @@ Three read-only audits landed: `seq-audit.md`, `watchdog-audit.md`,
   (partial turns stay in chat-history.md) — accepted by design.
 - OUT/history auto-selection on --resume can bind mismatched pairs —
   always pass explicit --out/--history-dir (seq-resume now does).
+
+## 2026-12-11 — generative property suite (tests/property_invariants.py)
+
+Every fixed bug class now has either a static check (infra-invariants.sh,
+31 checks) or a seeded generative property test. Suite: 6 property groups,
+XFAIL bucket for deferred fixes. First run caught two real issues:
+
+- **P3 finding — duplicated cell prefix**: `results/seq-groq-sum4096-s1.jsonl`
+  contains t01–t03 twice (restart without --resume appended a second
+  prefix, 2026-12-04). harness-eval counted every record → inflated
+  totals. FIXED at read time: harness-eval now dedups cells by
+  (agent,condition,task) keep-first (same semantics as --resume) and
+  reports `dupes` in its record. Test freezes the contamination
+  signature — any growth fails P3.
+- **P1b XFAIL — resume skips infra-invalid cells**: `--resume` grep
+  matches task+agent+condition only, so cells recorded as
+  api_error/no-attempt-fastfail are skipped forever — they can never be
+  re-measured by resume alone (operational workaround: purge lines first,
+  as done for the bus-bug fast-fails). Desired predicate needs
+  error_kind/schema v2.1 → deferred with the run-seq.sh edit freeze.
+  Property test asserts the desired contract; goes green when fixed.

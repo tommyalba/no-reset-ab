@@ -51,7 +51,14 @@ NOT a library — scripts + fixtures + JSONL results.
   bug is an invariant violation (IDs, ordering, determinism), prefer a
   seeded generative property test over a single example. For harness/infra
   bugs, add a check to `tests/infra-invariants.sh` — it encodes every
-  hard-won runner contract as an executable assertion (16 checks). Monitoring-only
+  hard-won runner contract as an executable assertion (31 checks).
+  `tests/property_invariants.py` is the generative companion: seeded
+  property tests over resume-skip semantics, order-seed determinism,
+  JSONL integrity, grader stub rejection, and the harness-eval
+  invalid_reason classifier (extracted and exec'd from the real file).
+  Its XFAIL bucket tracks known bugs whose fix is deferred — promote
+  XFAIL→hard check when fixed, investigate XPASS immediately.
+  Monitoring-only
   fixes (watchdogs, stall detection) count too — see `seq-watchdog.sh`,
   which exists because a 4h silent stall was only observed, never acted on.
 - Local seq/local runs on this box: export `LOCAL_AGENT_CTX=4096
