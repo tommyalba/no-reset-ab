@@ -76,3 +76,11 @@
   via gitignore exception.
 - 2026-12-06: planning docs reconciled — all arms complete, project
   in findings-report state (no paper planned; README is the record).
+- 2026-12-11: trajectory-2 (replication arm, seq-local persistent,
+  ctx=20480 mem=6G) COMPLETE: 19/19 cells, 16 pass, all infra_valid.
+  Wall 7.0h (avg 22min/cell — slower than traj-1's 19min, t14 alone
+  took 81min). Fails: t14-ratelimit, t15-csvparse, t19-wordwrap.
+  Cross-trajectory hard cells: t14+t15 fail in BOTH traj-1 and
+  traj-2 -> robust capability failures, not noise. t09/t19 are
+  single-trajectory noise. Survived WSL reboot at t05 (resume #1)
+  and session kill at t17 (resume #2); zero data loss.
