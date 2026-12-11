@@ -469,6 +469,37 @@ Three read-only audits landed: `seq-audit.md`, `watchdog-audit.md`,
   always pass explicit --out/--history-dir (seq-resume now does;
   watchdog auto-resume verifies the env matches before launching).
 
+## 2026-12-11 — PREFLIGHT: trajectory-2 replication arm (t1–t19 rerun)
+
+Arm: `run-seq.sh --agent local --tasks all` fresh history dir, same config
+as trajectory-1 tail (server ctx=20480, MEM=6G, no hist-cap, no order-seed,
+wake-only injection). OUT=`hev-seq-local-replication-<ts>.jsonl`.
+
+**1. Detection** — watchdog 5min loop: stall>25m → triage (health/tg_3s/
+aider) → llama-server restart, budget 3/hr PERSISTED; dead-runner →
+auto-resume via seq-resume.sh (env-verified, 600s cooldown); .seq-done →
+clean exit. run-seq: circuit breaker exit 10 (3 consecutive no-attempt),
+health gate exit 10 (:8080 not ready in 900s). Every record self-classifies:
+error_kind + infra_valid + model_attempted (schema v2.1).
+Watcher-gap accepted: if the watchdog itself dies mid-run, nothing
+restarts it — mitigation is operator checks; loss is stall-recovery only,
+not data.
+
+**2. Recovery** — `--resume` skips only infra-valid recorded cells
+(P1b fixed); invalid cells re-measure; chat-history + pos-N snapshots
+survive everything except host death. Host death: OUT jsonl + history dir
++ snapshots on disk survive; in-flight cell reruns on resume.
+
+**3. Contamination** — impossible to record a non-attempt as valid:
+api_error or fast-fail signature → infra_valid=false; breaker/gate abort
+BEFORE recording (exit 10, cell left unrecorded → resume retries).
+harness-eval pass_valid excludes invalid_reason cells at scoring time.
+
+**4. Environment probe (verified 2026-12-11)** — :8080 health ok, ctx=20480,
+model Qwen3.5-4B-Q3_K_M direct-mode pid 65789; RAM 7G total/2G avail
+(same envelope trajectory-1 completed under, MEM=6G cap); disk 873G free;
+no run-seq/watchdog active; seq-resume relaunches run+watchdog pair.
+
 ## 2026-12-11 — generative property suite (tests/property_invariants.py)
 
 Every fixed bug class now has either a static check (infra-invariants.sh,
@@ -488,3 +519,39 @@ two real issues:
   predicate (api_error or no-attempt-fastfail → re-measured; sparse
   records missing wall_s also treated as non-attempt). Promoted from
   XFAIL to a hard property check; 30 generative trials pass.
+
+## 2026-12-11 — trajectory-2 replication arm: FINAL
+
+`hev-seq-local-replication-033435.jsonl` — persistent-session seq run,
+local 4B (Qwen3.5-4B-Q3_K_M), ctx=20480 mem=6G, 19 tasks one session.
+
+**Result: 16/19 pass, 19/19 infra_valid, 0 contamination.** Wall 7.0h
+(avg 22min/cell). Fails: t14-ratelimit (81min — thrash), t15-csvparse,
+t19-wordwrap.
+
+**Cross-trajectory comparison (traj-1 rerun-191319 vs traj-2):**
+
+| | traj-1 | traj-2 |
+|---|---|---|
+| pass | 16/19 | 16/19 |
+| wall | 6.0h | 7.0h |
+| fails | t09, t14, t15 | t14, t15, t19 |
+
+- **t14-ratelimit + t15-csvparse fail in BOTH** → robust capability
+  failures (rate-limiter state machine + CSV edge cases exceed the
+  4B's reliable reach in a dirty persistent context), not sampling
+  noise. These are the suite's discriminating cells.
+- t09/t19 single-run fails → variance band ~±1 cell around 16/19.
+- Persistent-session interference did NOT degrade pass rate vs
+  isolated expectations — the 4B holds ~84% under context carryover.
+
+**Implications:**
+1. Replication confirms traj-1 wasn't a fluke — 16/19 is the stable
+   local-persistent operating point for this model+ctx config.
+2. t14/t15 are candidates for fixture review: either genuinely hard
+   (keep as ceiling probes) or grader artifacts (audit check.py).
+3. Infra resilience proven under real duress: WSL reboot @t05 +
+   session kill @t17, two clean resumes, zero data loss — the
+   seq-active.env + watchdog + --resume chain works as designed.
+4. no-reset-ab replication arm CONCLUDES. Remaining open threads:
+   memory-eval T1 (unblocked), findings→README sync if numbers change.
