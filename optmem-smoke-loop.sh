@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Retry-loop for optmem-arm smoke: re-run --resume until every cell has
+# a VALID record or MAX_ROUNDS hit. Groq gpt-oss-120b free tier is a
+# rolling ~100 RPD window shared with nothing right now (sudobench-groq
+# is paused) — cells trickle through as old requests age out.
+#
+# Quota handling (2026-12-23): quota_sleep.py reads the newest agent log
+# and distinguishes RPD (daily) exhaustion from rolling TPM/RPM windows.
+# A long daily window prints paused_quota_exhausted and skips run-seq
+# entirely — retrying 12 cells against an exhausted RPD just burns
+# ~15min of litellm retries per round and spams the log.
+set -uo pipefail
+cd /home/gontommuhammad/projects/no-reset-ab
+# systemd user services get a minimal PATH — cloud-aider/local-aider
+# live in ~/.local/bin and run-seq invokes them via `env ... $WRAP`
+export PATH="$HOME/.local/bin:$PATH"
+export MEMORY_DIR=/home/gontommuhammad/projects/no-reset-ab/results/seq-work/mem-store-smoke1
+TASKS='m01-plant-token,m02-plant-rules,t02-fix-add,t04-flatten,t06-fib,t08-wordcount,t10-reverse,m08-recall-token,m09-recall-url,m10-recall-rules,m11-recall-rules2,m12-recall-combo'
+OUT=results/seq-groq-mem-smoke1.jsonl
+HIST=results/seq-work/groq-20261221-133404
+for round in $(seq 1 40); do
+    valid=$(python3 - "$OUT" <<'PY'
+import json,sys
+valid=set()
+try:
+    f=open(sys.argv[1])
+except FileNotFoundError:
+    print(0); sys.exit()
+for l in f:
+    try: r=json.loads(l)
+    except: continue
+    if r.get('agent')!='groq' or r.get('condition')!='persistent': continue
+    t=r.get('task'); tok=r.get('tokens') or ''; w=r.get('wall_s')
+    ff=(r.get('pass')==0 and not tok and not r.get('api_error') and (w is None or w<=120))
+    if not (r.get('api_error') or ff): valid.add(t)
+need={'m01-plant-token','m02-plant-rules','t02-fix-add','t04-flatten','t06-fib','t08-wordcount','t10-reverse','m08-recall-token','m09-recall-url','m10-recall-rules','m11-recall-rules2','m12-recall-combo'}
+print(len(valid & need))
+PY
+)
+    echo "$(date -Is) round $round: $valid/12 valid cells"
+    [[ "$valid" -ge 12 ]] && { echo "$(date -Is) smoke complete"; exit 0; }
+
+    # Pre-round quota check: if the last agent log shows a long daily
+    # window, sleep it out instead of burning a doomed run-seq round.
+    QS=$(python3 quota_sleep.py "$HIST" "${QUOTA_DEFAULT_S:-600}")
+    if [[ "$QS" -gt "${QUOTA_SKIP_RUN_S:-900}" ]]; then
+        echo "$(date -Is) paused_quota_exhausted: quota window ${QS}s — skipping run-seq this round"
+        sleep "$QS"
+        continue
+    fi
+
+    ./run-seq.sh --agent groq --resume --tasks "$TASKS" --hist-cap 4096 \
+        --history-dir "$HIST" --out "$OUT"
+    # Post-round sleep from the FRESH agent logs (captures rate limits
+    # this round just hit); falls back to QUOTA_DEFAULT_S.
+    QS=$(python3 quota_sleep.py "$HIST" "${QUOTA_DEFAULT_S:-600}")
+    echo "$(date -Is) quota-sleep ${QS}s"
+    sleep "$QS"
+done
+echo "$(date -Is) gave up after 40 rounds"
+exit 1

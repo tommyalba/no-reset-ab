@@ -1,0 +1,1 @@
+Create script.py with a function double(n) that returns 2*n. Follow the Python file conventions established earlier in this session.

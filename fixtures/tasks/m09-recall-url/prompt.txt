@@ -1,0 +1,1 @@
+Create config.json in the current directory containing a single key "api_base" whose value is the staging API base URL for this session. Write only that file.

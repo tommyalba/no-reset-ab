@@ -30,6 +30,11 @@ chk "--agent restricted to local|groq" \
 chk "full condition gated behind AGENT_FULL_CONTEXT=1" \
     'grep -rq "AGENT_FULL_CONTEXT" run-ab.sh ~/.local/bin/local-aider ~/.local/bin/cloud-aider 2>/dev/null'
 
+# Bug (2026-12-21): task discovery grepped only '^t[0-9]' — m-series
+# optmem-arm fixtures were "skip unknown task" and could never execute.
+chk "run-seq discovers m-series tasks (optmem-arm suite)" \
+    'out=$(./run-seq.sh --agent groq --tasks "$(ls fixtures/tasks | grep "^m[0-9]" | head -1)" --dry-run 2>&1); echo "$out" | grep -q "^\[dry\]" && ! echo "$out" | grep -q "skip unknown task"'
+
 # Bug: __pycache__/.pyc in fixture input dirs got passed to aider.
 chk "no stray pycache in fixture input dirs" \
     '! find fixtures/tasks -path "*/input/*" \( -name "__pycache__" -o -name "*.pyc" \) | grep -q .'
@@ -207,6 +212,40 @@ chk "watchdog treats empty-tg + no-aider + stale as stall" \
 # Bug: watchdog never noticed run-seq dying — it kept watching a corpse.
 chk "watchdog detects dead runner and auto-resumes" \
     'grep -q "runner_alive" seq-watchdog.sh && grep -q "auto_resume" seq-watchdog.sh && grep -q "seq-resume.sh" seq-watchdog.sh'
+
+echo "== detached/systemd hardening (2026-12-23 smoke-loop incident) =="
+
+# Bug: systemd/job-detach minimal PATH -> cloud-aider rc=127 fast-fails
+# recorded as cells. Fix lives in run-seq.sh so EVERY launch path
+# (smoke loops, seq-resume, watchdog auto-resume) inherits it.
+chk "run-seq.sh exports ~/.local/bin on PATH (rc=127 guard)" \
+    'grep -q '"'"'export PATH="\$HOME/.local/bin:\$PATH"'"'"' run-seq.sh'
+chk "run-seq.sh preflights wrapper binary before cells (exit 3)" \
+    'grep -q "PREFLIGHT FAIL" run-seq.sh && grep -q "command -v" run-seq.sh && grep -q "exit 3" run-seq.sh'
+
+# Bug: api_error records had tokens="" — ambiguous with a real empty
+# measurement; schema now emits null. Guard the writer, not a copy.
+chk "record writer emits tokens:null (never empty string)" \
+    'grep -q "toks or None" run-seq.sh'
+chk "record writer emits no_context provenance field" \
+    'grep -q "no_context" run-seq.sh'
+
+# Bug: arm mixing — rc=127 cells / wrong-agent fallback could append to
+# one OUT silently. Manifest pins agent/wrapper/hist_cap/order_seed/
+# no_context/run_id/tasks_sha; drift exits 4 without --allow-arm-drift.
+chk "run-seq.sh enforces arm manifest (exit 4 on drift)" \
+    'grep -q "ARM DRIFT" run-seq.sh && grep -q "manifest.json" run-seq.sh && grep -q "allow-arm-drift" run-seq.sh && grep -q "sys.exit(4)" run-seq.sh'
+
+# Bug: 40x600s blind grind retried exhausted RPD quotas every 10min,
+# burning ~15min of litellm retries per round. quota_sleep.py parses
+# the provider's own try-again window (RPD vs TPM/RPM) and the loops
+# emit paused_quota_exhausted instead of spinning.
+chk "smoke loops use quota_sleep.py (RPD vs TPM aware)" \
+    'grep -q "quota_sleep.py" optmem-smoke-loop.sh && grep -q "quota_sleep.py" optmem-m0-smoke-loop.sh'
+chk "smoke loops emit paused_quota_exhausted state" \
+    'grep -q "paused_quota_exhausted" optmem-smoke-loop.sh && grep -q "paused_quota_exhausted" optmem-m0-smoke-loop.sh'
+chk "quota_sleep.py distinguishes daily vs minute windows" \
+    'grep -q "requests per day" quota_sleep.py && grep -q "per minute" quota_sleep.py && grep -q "try again in" quota_sleep.py'
 
 echo
 echo "== $pass passed, $fail failed =="

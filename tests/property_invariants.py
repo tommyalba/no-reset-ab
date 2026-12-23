@@ -42,7 +42,12 @@ rng = random.Random(SEED)
 
 TASKS = sorted(d for d in os.listdir(TASKS_DIR)
                if re.fullmatch(r"t\d+-.+", d) and os.path.isdir(os.path.join(TASKS_DIR, d)))
-TASK_INDEX = {t: i + 1 for i, t in enumerate(TASKS)}
+# m-series = optmem-arm memory suite. run-seq.sh ALL_TASKS ordering is
+# t-suite then m-suite, so t task_index values stay frozen for every
+# prior results file (P3 validates them).
+M_TASKS = sorted(d for d in os.listdir(TASKS_DIR)
+                 if re.fullmatch(r"m\d+-.+", d) and os.path.isdir(os.path.join(TASKS_DIR, d)))
+TASK_INDEX = {t: i + 1 for i, t in enumerate(TASKS + M_TASKS)}
 
 passed = failed = xfailed = xpassed = 0
 def ok(name, detail=""):
@@ -221,9 +226,12 @@ def p2():
 # Known-contaminated files: dup signature is FROZEN — if it grows or
 # changes, the file was appended to again and must be re-audited.
 # seq-groq-sum4096-s1: restart without --resume duplicated the t01-t03
-# prefix (2026-12-04). harness-eval dedups at read time (keep-first).
+# prefix (2026-12-04). Under validity-aware dedup (2026-12-23) t01's
+# first record was a fast-fail non-attempt, so only t02/t03 have two
+# VALID measurements — the true contamination set.
+# harness-eval dedups at read time (keep-first).
 KNOWN_DUP_FILES = {
-    "seq-groq-sum4096-s1.jsonl": {"t01-fizzbuzz", "t02-fix-add", "t03-palindrome"},
+    "seq-groq-sum4096-s1.jsonl": {"t02-fix-add", "t03-palindrome"},
 }
 
 def p3():
@@ -234,7 +242,7 @@ def p3():
     for fn in files:
         path = os.path.join(RESULTS, fn)
         known = fn in KNOWN_DUP_FILES
-        seen_pos, seen_cells, dup_cells = {}, set(), set()
+        seen_pos, seen_cells, dup_cells = {}, {}, set()
         for ln, line in enumerate(open(path), 1):
             line = line.strip()
             if not line: continue
@@ -256,18 +264,29 @@ def p3():
                     elif "task_index" in r and r["task_index"] != ti:
                         errs.append(f"{fn}:{ln} task_index={r['task_index']} "
                                     f"!= sorted index {ti} for {r['task']}")
-                    if not (1 <= r["position"] <= len(TASKS)):
+                    if not (1 <= r["position"] <= len(TASK_INDEX)):
                         errs.append(f"{fn}:{ln} position {r['position']} out of range")
                     key = (r["agent"], r["condition"], r["task"])
-                    if key in seen_cells:
+                    # Resume re-measures infra-invalid cells by design
+                    # (P1b) — an invalid record followed by a valid one
+                    # is a legitimate retry, not contamination. Only a
+                    # SECOND VALID record for the same cell is a dup.
+                    valid_rec = not is_invalid(r)
+                    if valid_rec and seen_cells.get(key):
                         dup_cells.add(r["task"])
                         if not known:
                             errs.append(f"{fn}:{ln} duplicate cell {key}")
-                    seen_cells.add(key)
+                    seen_cells[key] = seen_cells.get(key, False) or valid_rec
+                    # Same task re-measured keeps its position; a
+                    # DIFFERENT task claiming an occupied position is
+                    # the ordering bug this check exists for.
                     if r["position"] in seen_pos:
-                        if not known:
-                            errs.append(f"{fn}:{ln} duplicate position {r['position']}")
-                    seen_pos[r["position"]] = r["task"]
+                        if seen_pos[r["position"]] != r["task"] and not known:
+                            errs.append(f"{fn}:{ln} position {r['position']} "
+                                        f"reused by {r['task']} "
+                                        f"(was {seen_pos[r['position']]})")
+                    else:
+                        seen_pos[r["position"]] = r["task"]
         if known and dup_cells != KNOWN_DUP_FILES[fn]:
             errs.append(f"{fn}: dup signature changed {sorted(dup_cells)} "
                         f"!= frozen {sorted(KNOWN_DUP_FILES[fn])}")
@@ -279,7 +298,7 @@ def p3():
 # ---------- P4: grader stub rejection --------------------------------------
 def p4():
     errs = []
-    for t in TASKS:
+    for t in TASKS + M_TASKS:
         tdir = os.path.join(TASKS_DIR, t)
         check = os.path.join(tdir, "check.py")
         src = os.path.join(tdir, "input")
@@ -300,7 +319,7 @@ def p4():
     if errs:
         bad("P4 grader stub rejection", "; ".join(errs[:4]))
     else:
-        ok("P4 grader stub rejection", f"{len(TASKS)} fixtures")
+        ok("P4 grader stub rejection", f"{len(TASKS) + len(M_TASKS)} fixtures")
 
 # ---------- P5: harness-eval invalid_reason (real code) --------------------
 def p5():

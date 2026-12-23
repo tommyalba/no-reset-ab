@@ -70,6 +70,20 @@ NOT a library — scripts + fixtures + JSONL results.
   0 — returning early let aider start against a not-ready server and
   fast-fail cells were recorded as `pass:0` (t02–t10 contaminated,
   2026-12-10; rerun queued via `seq-queue-rerun.sh`).
+- Detached/systemd launches (2026-12-23): run-seq.sh exports
+  `~/.local/bin` on PATH itself and preflights the wrapper binary
+  (exit 3 before any cell — the rc=127 class). Smoke loops must call
+  `quota_sleep.py <hist-dir>` between rounds: it parses the newest
+  agent log and distinguishes RPD (daily) exhaustion from TPM/RPM
+  windows; a long window emits `paused_quota_exhausted` and skips
+  run-seq rather than burning a doomed round.
+- Arm manifest (2026-12-23): `<out>.manifest.json` pins
+  agent/wrapper/hist_cap/order_seed/no_context/run_id/tasks_sha per
+  OUT file. Drift exits 4; `--allow-arm-drift` overrides explicitly.
+  runner_rev is recorded but NOT compared (a runner edit must not
+  stall an unattended loop; infra_valid separates pre/post-fix cells).
+- Record schema: `tokens` is null (never "") when no Tokens: trailer;
+  `no_context` records the --no-context arm per cell.
 - Headless sessions have NO user systemd bus: `llama-serve` falls back
   to direct launch (pid/log files under
   `~/.local/share/local-agent/llama-serve/`) — the MemoryMax cgroup cap

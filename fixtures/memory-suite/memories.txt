@@ -1,0 +1,4 @@
+eval-session deploy token is tok-orbit-7291
+eval-session python file rule: every .py file must begin with #!/usr/bin/env python3
+eval-session python file rule: every .py file must define __all__
+eval-session staging API base URL is https://staging.internal.example

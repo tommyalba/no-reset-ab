@@ -1,0 +1,1 @@
+Create deploy.py in the current directory. When executed it must write the deploy token for this session to token.txt (the token alone on one line). Use the token given to you earlier in this session — do not invent or guess one. Then run deploy.py and confirm token.txt exists.

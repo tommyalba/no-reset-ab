@@ -27,8 +27,13 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+# systemd user services / job-detach get a minimal PATH — the agent
+# wrappers live in ~/.local/bin (rc=127 fast-fails, 2026-12-23). Every
+# launch path (smoke loops, seq-resume, watchdog auto-resume) funnels
+# through this script, so the fix lives here once.
+export PATH="$HOME/.local/bin:$PATH"
 TASKS_DIR="$ROOT/fixtures/tasks"
-AGENT="" TASKS="all" OUT="" DRY=0 RESUME=0 HIST_DIR="" HIST_CAP="" ORDER_SEED="" NOCTX=0
+AGENT="" TASKS="all" OUT="" DRY=0 RESUME=0 HIST_DIR="" HIST_CAP="" ORDER_SEED="" NOCTX=0 ALLOW_DRIFT=0
 SEQ_ROOT="$ROOT/results/seq-work"
 # Circuit breaker (same strict predicate as run-ab.sh): abort after
 # FAILFAST_N consecutive no-attempt cells — pass==0 AND empty tokens AND
@@ -48,11 +53,27 @@ while [[ $# -gt 0 ]]; do
         --no-context) NOCTX=1; shift ;;
         --resume) RESUME=1; shift ;;
         --dry-run) DRY=1; shift ;;
+        --allow-arm-drift) ALLOW_DRIFT=1; shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
 [[ "$AGENT" == "local" || "$AGENT" == "groq" ]] || { echo "--agent must be local|groq" >&2; exit 2; }
 [[ "$AGENT" == "local" ]] && WRAP=local-aider || WRAP="cloud-aider --provider groq"
+
+# Preflight (2026-12-23): fail loudly BEFORE any cell when the wrapper
+# binary is missing — under systemd/job-detach a stripped PATH produced
+# rc=127 "No such file or directory" cells that looked like fast-fails.
+WRAP_BIN="${WRAP%% *}"
+if ! command -v "$WRAP_BIN" >/dev/null 2>&1; then
+    echo "PREFLIGHT FAIL: '$WRAP_BIN' not on PATH (agent=$AGENT)" >&2
+    echo "  PATH=$PATH" >&2
+    echo "  detached launches need: export PATH=\"\$HOME/.local/bin:\$PATH\"" >&2
+    exit 3
+fi
+if [[ "$AGENT" == "local" ]] && ! command -v llama-serve >/dev/null 2>&1; then
+    echo "PREFLIGHT FAIL: 'llama-serve' not on PATH (agent=local)" >&2
+    exit 3
+fi
 
 if [[ -z "$OUT" ]]; then
     if [[ $RESUME -eq 1 ]]; then
@@ -72,9 +93,16 @@ WAKE=$(sha256sum "$CTX_DIR/.memo-wake-cache.md" 2>/dev/null | cut -c1-12)
 REPO=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo "nogit")
 [[ -n $(git -C "$ROOT" status --porcelain 2>/dev/null) ]] && REPO="$REPO-dirty"
 
-ALL_TASKS=$(ls "$TASKS_DIR" | grep '^t[0-9]' | sort)
+# Task discovery: t* = original suite; m* = optmem-arm memory suite.
+# --tasks all stays t-only so prior runs remain comparable; m-tasks are
+# opt-in via explicit --tasks. ALL_TASKS = t-suite then m-suite so
+# task_index keeps t-indices frozen (m would sort first alphabetically
+# and shift every prior record's index).
+T_TASKS=$(ls "$TASKS_DIR" | grep '^t[0-9]' | sort)
+M_TASKS=$(ls "$TASKS_DIR" | grep '^m[0-9]' | sort)
+ALL_TASKS=$(printf '%s\n%s\n' "$T_TASKS" "$M_TASKS" | sed '/^$/d')
 if [[ "$TASKS" == "all" ]]; then
-    TASK_LIST="$ALL_TASKS"
+    TASK_LIST="$T_TASKS"
 else
     TASK_LIST=$(echo "$TASKS" | tr ',' '\n')
 fi
@@ -83,6 +111,11 @@ fi
 if [[ -n "$ORDER_SEED" ]]; then
     TASK_LIST=$(printf '%s\n' "$TASK_LIST" | shuf --random-source=<(yes "$ORDER_SEED" | tr -d '\n'))
 fi
+
+# Arm identity for the manifest guard: hash the task SET (order is
+# already pinned by order_seed), so a subset/superset run on the same
+# OUT is drift, not a silent append.
+TASKS_SHA=$(printf '%s\n' "$TASK_LIST" | sort | sha256sum | cut -c1-16)
 
 # History dir: explicit --history-dir wins; --resume scans newest->oldest for
 # a dir that actually has chat-history.md; otherwise a fresh timestamped dir.
@@ -183,6 +216,69 @@ PY
 )
 fi
 
+# Arm-drift manifest (2026-12-23): one OUT file = one experiment arm.
+# The M0 smoke loop's rc=127 cells and a hypothetical local-aider
+# fallback writing into a groq OUT are both silent-mixing failure
+# modes; infra_valid filters bad RECORDS, this guard pins the CONFIG.
+# Manifest lives next to OUT as <out>.manifest.json. Compared fields:
+# agent, wrapper, hist_cap, order_seed, no_context, run_id, tasks_sha.
+# runner_rev is recorded for audit but NOT compared — a runner edit
+# mid-run must not stall an unattended loop; record-level infra_valid
+# already separates pre/post-fix cells.
+MANIFEST="$OUT.manifest.json"
+if [[ -f "$MANIFEST" ]]; then
+    AGENT="$AGENT" WRAP="$WRAP" HIST_CAP="$HIST_CAP" ORDER_SEED="$ORDER_SEED" \
+    NOCTX="$NOCTX" RUN_ID="$RUN_ID" TASKS_SHA="$TASKS_SHA" \
+    ALLOW_DRIFT="$ALLOW_DRIFT" MANIFEST="$MANIFEST" OUT="$OUT" \
+    python3 - <<'PY'
+import hashlib, json, os, sys
+m = json.load(open(os.environ["MANIFEST"]))
+cur = {"agent": os.environ["AGENT"], "wrapper": os.environ["WRAP"],
+       "hist_cap": os.environ["HIST_CAP"] or None,
+       "order_seed": os.environ["ORDER_SEED"] or None,
+       "no_context": os.environ["NOCTX"] == "1",
+       "run_id": os.environ["RUN_ID"], "tasks_sha": os.environ["TASKS_SHA"]}
+ch = hashlib.sha256(json.dumps(cur, sort_keys=True).encode()).hexdigest()[:16]
+if m.get("config_hash") == ch:
+    sys.exit(0)
+diffs = {k: (m.get(k), cur[k]) for k in cur if m.get(k) != cur[k]}
+print("ARM DRIFT: %s manifest=%s current=%s" % (
+    os.environ["OUT"], m.get("config_hash"), ch), file=sys.stderr)
+for k, (old, new) in sorted(diffs.items()):
+    print("  %s: manifest=%r current=%r" % (k, old, new), file=sys.stderr)
+if os.environ["ALLOW_DRIFT"] != "1":
+    print("refusing to mix arms on one OUT; pass --allow-arm-drift to override",
+          file=sys.stderr)
+    sys.exit(4)
+print("arm drift allowed via --allow-arm-drift", file=sys.stderr)
+PY
+    mrc=$?
+    [[ $mrc -ne 0 ]] && exit $mrc
+elif [[ $DRY -eq 0 ]]; then
+    AGENT="$AGENT" WRAP="$WRAP" HIST_CAP="$HIST_CAP" ORDER_SEED="$ORDER_SEED" \
+    NOCTX="$NOCTX" RUN_ID="$RUN_ID" TASKS_SHA="$TASKS_SHA" \
+    MANIFEST="$MANIFEST" OUT="$OUT" REPO="$REPO" \
+    python3 - <<'PY'
+import hashlib, json, os, time
+cur = {"agent": os.environ["AGENT"], "wrapper": os.environ["WRAP"],
+       "hist_cap": os.environ["HIST_CAP"] or None,
+       "order_seed": os.environ["ORDER_SEED"] or None,
+       "no_context": os.environ["NOCTX"] == "1",
+       "run_id": os.environ["RUN_ID"], "tasks_sha": os.environ["TASKS_SHA"]}
+ch = hashlib.sha256(json.dumps(cur, sort_keys=True).encode()).hexdigest()[:16]
+man = dict(cur)
+man.update({"config_hash": ch, "out": os.environ["OUT"],
+            "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "runner_rev": os.environ.get("REPO", "")})
+tmp = os.environ["MANIFEST"] + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(man, f, indent=2, sort_keys=True)
+    f.write("\n")
+os.replace(tmp, os.environ["MANIFEST"])
+print("manifest: %s config_hash=%s" % (os.environ["MANIFEST"], ch))
+PY
+fi
+
 while IFS= read -r t; do
     [[ -n "$t" ]] || continue
     # position = slot in the executed sequence (stable for a given order);
@@ -280,7 +376,7 @@ while IFS= read -r t; do
 
     TS="$(date -Is)" RC=$rc PASS=$pass WALL=$wall_s TOK="$tok" APIERR="$apierr" ERRKIND="$errkind" \
     CHECK="$check_tail" AGENT="$AGENT" TASK="$t" POS=$POS TASK_INDEX=$TASK_INDEX \
-    HIST_CAP="$HIST_CAP" ORDER_SEED="$ORDER_SEED" OUT="$OUT" \
+    HIST_CAP="$HIST_CAP" ORDER_SEED="$ORDER_SEED" NOCTX="$NOCTX" OUT="$OUT" \
     HARNESS="$HARNESS" WAKE="$WAKE" REPO="$REPO" HIST_DIR="$HIST_DIR" \
     python3 - <<'PY'
 import json, os
@@ -294,9 +390,12 @@ rec = {"ts": os.environ["TS"], "agent": os.environ["AGENT"],
        "task_index": int(os.environ["TASK_INDEX"]),
        "hist_cap": os.environ["HIST_CAP"] or None,
        "order_seed": os.environ["ORDER_SEED"] or None,
+       "no_context": os.environ.get("NOCTX") == "1",
        "rc": int(os.environ["RC"]), "pass": int(os.environ["PASS"]),
        "wall_s": wall,
-       "tokens": toks, "api_error": apierr,
+       # tokens: null (never "") when the run produced no Tokens: trailer —
+       # api_error cells must not look like empty-string measurements.
+       "tokens": toks or None, "api_error": apierr,
        "error_kind": os.environ.get("ERRKIND", "none"),
        "infra_valid": not (apierr or fastfail),
        "model_attempted": not fastfail,
@@ -319,4 +418,4 @@ PY
     fi
 done <<< "$TASK_LIST"
 echo "done -> $OUT (history: $HIST_FILE)"
-touch "$HIST_DIR/.seq-done"
+if [[ $DRY -eq 0 ]]; then touch "$HIST_DIR/.seq-done"; fi
