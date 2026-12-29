@@ -56,3 +56,8 @@
   optmem-powered-loop). Endpoint unchanged: pass-rate delta on
   memory-sensitive subset (7 m-tasks), McNemar/paired-permutation,
   infra-invalid excluded.
+- 2026-12-29 VOIDED: powered M1 arm had zero OptMem injection (relative
+  MEMORY_DIR vs work-* cwd). Fixed + guarded (1399695, 73e797b).
+  M1 artifacts renamed *.VOIDED-no-injection; rerun auto-queued via
+  optmem-arm-resume.timer. M0 arm remains valid. task_plan.md created
+  retroactively (was missing — protocol gap).
