@@ -175,3 +175,24 @@ arm comparison).
 ## Open questions for user
 
 - (resolved above — revisit only if pilot contradicts)
+
+## Estimand (clarified 2026-12-29, post peer-review)
+
+The powered M0-vs-M1 comparison does NOT measure "memory vs no memory".
+Both arms share a persistent chat history per seed; planted facts
+survive summarization into recall positions (verified in M0 history
+snapshots). The estimand is:
+
+  OptMem wake injection's INCREMENTAL benefit over chat-history
+  carryover, under matched hist_cap — i.e., does the memory layer add
+  anything the conversation itself doesn't already carry?
+
+Secondary caveats (peer-review-2026-12-29.md):
+- M1 injects the full wake bundle (OptMem + instincts + program-core)
+  vs M0 bare — treatment is the bundle, not the memory payload alone.
+- Fact-specific endpoint = m08/m09/m12 (exact token/URL/combo checks);
+  m10/m11 are convention-compliance tasks, reported separately.
+- McNemar subset = 5 recall tasks × paired seeds — pilot-scale; treat
+  as directional, not confirmatory.
+- Infra contract: context_ok=false or infra_valid=false cells never
+  count and auto-retry (run-seq e772ab1+).
