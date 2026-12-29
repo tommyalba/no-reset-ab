@@ -213,6 +213,14 @@ for line in open(os.environ["OUT"]):
     t = r.get("task")
     if not t:
         continue
+    # infra_valid is the authoritative classification (covers api_error,
+    # fast-fail AND context_ok=false). Records predating the field fall
+    # back to the inline derivation.
+    iv = r.get("infra_valid")
+    if iv is not None:
+        if iv:
+            valid.add(t)
+        continue
     apierr = bool(r.get("api_error"))
     toks = r.get("tokens") or ""
     wall = r.get("wall_s")

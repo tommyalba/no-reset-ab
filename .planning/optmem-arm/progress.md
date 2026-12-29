@@ -61,3 +61,17 @@
   M1 artifacts renamed *.VOIDED-no-injection; rerun auto-queued via
   optmem-arm-resume.timer. M0 arm remains valid. task_plan.md created
   retroactively (was missing — protocol gap).
+- 2026-12-29 PEER REVIEW (codex via fleet-delegate): 3 HIGH + 4 MED.
+  Fixed: resume skip-logic + all count_valid copies now honor
+  infra_valid/context_ok (context_ok=false cells auto-retry — closes
+  the "marked invalid but never retried" gap). Documented-not-fixed:
+  (a) estimand is OptMem-increment-over-chat-carryover, not memory-vs-
+  none — m01/m02 facts DO survive in M0 history (verified in snapshots);
+  analysis must state this. (b) M1 bundles instincts+program-core vs
+  M0 bare — constant across cells, irrelevant to memory-task endpoint,
+  accepted as "wake bundle" estimand. (c) m10/m11 checkers test generic
+  Python conventions, not planted-fact recall — classify as
+  convention-compliance, not memory evidence. (d) 5 recall tasks
+  (m08-m12), not 7 — McNemar subset corrected; 5 seeds = pilot-scale.
+  (e) per-cell history-fact audit added as analysis step (snapshots
+  under seq-work/*/snapshots/pos-*.md already exist).

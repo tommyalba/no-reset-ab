@@ -35,6 +35,10 @@ for l in f:
     except: continue
     if r.get('agent')!='groq' or r.get('condition')!='persistent': continue
     t=r.get('task'); tok=r.get('tokens') or ''; w=r.get('wall_s')
+    iv=r.get('infra_valid')
+    if iv is not None:
+        if iv: valid.add(t)
+        continue
     ff=(r.get('pass')==0 and not tok and not r.get('api_error') and (w is None or w<=120))
     if not (r.get('api_error') or ff): valid.add(t)
 need={'m01-plant-token','m02-plant-rules','t02-fix-add','t04-flatten','t06-fib','t08-wordcount','t10-reverse','m08-recall-token','m09-recall-url','m10-recall-rules','m11-recall-rules2','m12-recall-combo'}

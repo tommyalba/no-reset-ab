@@ -50,6 +50,12 @@ for l in f:
     except: continue
     if r.get('agent')!='groq' or r.get('condition')!='persistent': continue
     t=r.get('task'); tok=r.get('tokens') or ''; w=r.get('wall_s')
+    # infra_valid is authoritative (api_error + fast-fail + context_ok);
+    # pre-field records fall back to inline derivation.
+    iv=r.get('infra_valid')
+    if iv is not None:
+        if iv: valid.add(t)
+        continue
     ff=(r.get('pass')==0 and not tok and not r.get('api_error') and (w is None or w<=120))
     if not (r.get('api_error') or ff): valid.add(t)
 print(len(valid & need))
