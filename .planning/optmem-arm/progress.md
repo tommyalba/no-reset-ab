@@ -75,3 +75,13 @@
   (m08-m12), not 7 — McNemar subset corrected; 5 seeds = pilot-scale.
   (e) per-cell history-fact audit added as analysis step (snapshots
   under seq-work/*/snapshots/pos-*.md already exist).
+- 2026-12-29 HISTORY-FACT AUDIT (peer-review follow-up): every planted
+  fact present in EVERY M0 recall-cell snapshot, all 5 seeds — tok>=3,
+  url>=5, rules present at m08-m12 positions. Chat-history carryover is
+  TOTAL, not partial: within-session, history IS the memory and M0 has
+  full fact access. Implication: powered M0-vs-M1 can only detect
+  OptMem's increment where history fails (hist_cap summarization loss
+  in longer sessions) — the design's real value prop is CROSS-session
+  memory (reboot/new session), which this fixture doesn't test.
+  Candidate fix for a future arm: plant facts, force hist truncation
+  or start a fresh session for recall tasks.
