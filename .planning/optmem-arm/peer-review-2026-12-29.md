@@ -44,3 +44,5 @@ Raw delegation logged in ~/.local/share/local-agent/trajectories/delegations.jso
 Rerun is methodologically sound AS an incremental-benefit test after the
 infra_valid fixes; it cannot answer memory-vs-no-memory in a persistent-
 session design.
+
+Verbatim transcript: ~/.local/share/local-agent/trajectories/delegate-del-20261229-204125-72448-codex.log (181KB, full codex session).
