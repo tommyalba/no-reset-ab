@@ -385,7 +385,16 @@ while IFS= read -r t; do
         else errkind=conn_or_badreq; fi
     fi
 
-    TS="$(date -Is)" RC=$rc PASS=$pass WALL=$wall_s TOK="$tok" APIERR="$apierr" ERRKIND="$errkind" \
+    # Context-arm integrity (2026-12-29 voided-run lesson): a context cell
+    # whose agent log lacks the wake-cache --read never received OptMem
+    # content — that is an infra failure, not a measurement, and must not
+    # count as infra_valid. no-context cells skip the check.
+    ctxok=1
+    if [[ "$NOCTX" != "1" ]] && ! grep -q "memo-wake-cache.md to the chat" "$log" 2>/dev/null; then
+        ctxok=0
+    fi
+
+    TS="$(date -Is)" RC=$rc PASS=$pass WALL=$wall_s TOK="$tok" APIERR="$apierr" ERRKIND="$errkind" CTXOK="$ctxok" \
     CHECK="$check_tail" AGENT="$AGENT" TASK="$t" POS=$POS TASK_INDEX=$TASK_INDEX \
     HIST_CAP="$HIST_CAP" ORDER_SEED="$ORDER_SEED" NOCTX="$NOCTX" OUT="$OUT" \
     HARNESS="$HARNESS" WAKE="$WAKE" REPO="$REPO" HIST_DIR="$HIST_DIR" \
@@ -408,7 +417,8 @@ rec = {"ts": os.environ["TS"], "agent": os.environ["AGENT"],
        # api_error cells must not look like empty-string measurements.
        "tokens": toks or None, "api_error": apierr,
        "error_kind": os.environ.get("ERRKIND", "none"),
-       "infra_valid": not (apierr or fastfail),
+       "context_ok": os.environ.get("CTXOK", "1") == "1",
+       "infra_valid": not (apierr or fastfail or os.environ.get("CTXOK", "1") == "0"),
        "model_attempted": not fastfail,
        "check_tail": os.environ["CHECK"],
        "harness": os.environ["HARNESS"], "wake": os.environ["WAKE"],

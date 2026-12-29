@@ -45,6 +45,14 @@ chk "no stray pycache in fixture input dirs" \
 chk "run-seq resolves relative MEMORY_DIR to absolute before any cd" \
     'out=$(MEMORY_DIR=results/seq-work/probe ./run-seq.sh --agent groq --tasks t01-fizzbuzz --dry-run 2>&1); echo "$out" | grep -q "resolving to"'
 
+# Bug (same incident): a context cell missing wake-cache injection was
+# recorded infra_valid=true — silent wrong-output. The record writer must
+# demote it: context_ok field + infra_valid gate on the agent log.
+chk "context cells demote missing wake-cache injection to infra-invalid" \
+    'grep -q "context_ok" run-seq.sh && grep -q "memo-wake-cache.md to the chat" run-seq.sh'
+chk "voided-run logs actually discriminate (0 matches) vs good run (>=1)" \
+    '! grep -q "memo-wake-cache.md to the chat" fixtures/tasks/m08-recall-token/agent-groq-seq-groq-m1-s1.log && grep -q "memo-wake-cache.md to the chat" fixtures/tasks/m08-recall-token/agent-groq-seq-groq-20261221-133404.log'
+
 # Bug: schema drift — records missing telemetry fields.
 chk "JSONL writer emits schema v2 fields (error_kind, harness, wake)" \
     'grep -q "error_kind\|api_error" run-ab.sh && grep -q "HARNESS" run-seq.sh'
