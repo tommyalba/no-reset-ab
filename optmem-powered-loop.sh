@@ -68,7 +68,12 @@ for s in $(seq 1 "$SEEDS"); do
             OUT="results/seq-groq-mem1-s${s}.jsonl"
             HIST="results/seq-work/groq-m1-s${s}"
             NOCTX=""
-            MDIR="results/seq-work/mem-store-s${s}"
+            # ABSOLUTE path required: run-seq cd's into each task's work-*
+            # dir before launching aider, so a relative MEMORY_DIR resolves
+            # against the wrong cwd — memo wake dies "No memory at ...",
+            # the wake cache empties, and M1 silently gets no OptMem content
+            # (this voided the entire first powered run, 2026-12-25..29).
+            MDIR="/home/gontommuhammad/projects/no-reset-ab/results/seq-work/mem-store-s${s}"
         fi
         mkdir -p "$HIST" ${MDIR:+"$MDIR"}
 
