@@ -29,6 +29,12 @@ NOT a library — scripts + fixtures + JSONL results.
   (runners pass every file under `input/` to aider).
 - check.py graders: verify PASS on a reference impl AND FAIL on the stub
   before committing a new fixture.
+- `MEMORY_DIR` must be absolute (or unset) — run-seq resolves relative
+  values against the caller's cwd, but the per-cell subshell cd's into
+  `work-*/` before launching aider; an unresolved relative path makes
+  `memo wake` die and silently empties the wake cache (voided the first
+  powered M0/M1 run, 2026-12-29). run-seq now normalizes + warns; keep
+  callers absolute anyway.
 
 ## Environment
 

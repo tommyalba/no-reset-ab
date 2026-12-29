@@ -32,6 +32,17 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 # launch path (smoke loops, seq-resume, watchdog auto-resume) funnels
 # through this script, so the fix lives here once.
 export PATH="$HOME/.local/bin:$PATH"
+# MEMORY_DIR crosses a cd boundary: the per-cell subshell launches aider
+# from each task's work-* dir, so a relative path resolves against the
+# wrong cwd — memo wake dies "No memory at ...", agent_refresh_wake
+# truncates the shared wake cache, and context arms silently lose their
+# memory store (voided the entire first powered M0/M1 run, 2026-12-29).
+# Resolve once here, in the caller's cwd, before any cd can happen.
+if [[ -n "${MEMORY_DIR:-}" && "$MEMORY_DIR" != /* ]]; then
+    echo "run-seq: WARNING: relative MEMORY_DIR '$MEMORY_DIR' — resolving to '$PWD/$MEMORY_DIR'" >&2
+    MEMORY_DIR="$PWD/$MEMORY_DIR"
+    export MEMORY_DIR
+fi
 TASKS_DIR="$ROOT/fixtures/tasks"
 AGENT="" TASKS="all" OUT="" DRY=0 RESUME=0 HIST_DIR="" HIST_CAP="" ORDER_SEED="" NOCTX=0 ALLOW_DRIFT=0
 SEQ_ROOT="$ROOT/results/seq-work"

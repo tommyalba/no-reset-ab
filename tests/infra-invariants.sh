@@ -39,6 +39,12 @@ chk "run-seq discovers m-series tasks (optmem-arm suite)" \
 chk "no stray pycache in fixture input dirs" \
     '! find fixtures/tasks -path "*/input/*" \( -name "__pycache__" -o -name "*.pyc" \) | grep -q .'
 
+# Bug (2026-12-29): relative MEMORY_DIR resolved against per-task work-*
+# cwd inside the cell subshell — memo wake died, wake cache emptied, and
+# the entire powered M1 arm ran with zero OptMem injection (voided run).
+chk "run-seq resolves relative MEMORY_DIR to absolute before any cd" \
+    'out=$(MEMORY_DIR=results/seq-work/probe ./run-seq.sh --agent groq --tasks t01-fizzbuzz --dry-run 2>&1); echo "$out" | grep -q "resolving to"'
+
 # Bug: schema drift — records missing telemetry fields.
 chk "JSONL writer emits schema v2 fields (error_kind, harness, wake)" \
     'grep -q "error_kind\|api_error" run-ab.sh && grep -q "HARNESS" run-seq.sh'
