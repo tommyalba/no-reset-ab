@@ -25,5 +25,5 @@ mkdir -p "$DIR"
 while IFS= read -r line; do
     [[ -z "${line// /}" || "$line" == \#* ]] && continue
     "$MEMO" note "$line" >/dev/null 2>&1 || echo "note failed: $line" >&2
-done < "$HERE/memories.txt"
+done < "${MEMORIES_FILE:-$HERE/memories.txt}"
 echo "seeded $DIR:"; "$MEMO" wake | head -8
